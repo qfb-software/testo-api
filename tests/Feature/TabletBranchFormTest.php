@@ -1,0 +1,320 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Branch;
+use App\Models\FormNode;
+use App\Models\User;
+use Database\Seeders\TestoBranchAssignmentsSeeder;
+use Database\Seeders\TestoCatalogSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class TabletBranchFormTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_central_kitchen_catalog_seeds_answerable_forms_and_tablet_groups(): void
+    {
+        $this->seed([TestoCatalogSeeder::class, TestoBranchAssignmentsSeeder::class]);
+
+        $branch = Branch::where('name', 'HUQQA MERKEZ MUTFAK')->firstOrFail();
+        $forms = $branch->forms()->where('form_nodes.title', 'like', '0%')->get();
+
+        $this->assertCount(9, $forms);
+
+        $goodsAcceptance = $forms->firstWhere('title', '01-MAL KABUL FORMU');
+        $this->assertNotNull($goodsAcceptance);
+        $this->assertSame('select', collect($goodsAcceptance->fields)->firstWhere('label', 'ÜRÜNÜ KABUL EDİYORMUSUNUZ')['type']);
+        $this->assertSame(['KABUL', 'ŞARTLI KABUL', 'RED'], collect($goodsAcceptance->fields)->firstWhere('label', 'ÜRÜNÜ KABUL EDİYORMUSUNUZ')['options']);
+        $this->assertSame('checkbox', collect($goodsAcceptance->fields)->firstWhere('label', 'AMBALAJ UYGUNMUDUR')['type']);
+        $this->assertSame('checkbox', collect($goodsAcceptance->fields)->firstWhere('label', 'ÜRÜN İÇERİSİNDE YABANCI MADDE VAR MI')['type']);
+
+        $fridgeChecks = $forms->firstWhere('title', '02-DOLAP SICAKLIKLARI TAKİP FORMU');
+        $this->assertCount(16, array_filter($fridgeChecks->fields, fn (array $field): bool => $field['type'] === 'temperature'));
+        $this->assertTrue(collect($fridgeChecks->fields)->every(fn (array $field): bool => $field['required']));
+
+        $warehouse = $branch->forms()->where('form_nodes.title', '06-DEPO HİJYENİ KONTROL FORMU')->firstOrFail();
+        $this->assertCount(5, $warehouse->fields);
+        $this->assertSame('checkbox', collect($warehouse->fields)->firstWhere('label', 'DEPO havalandırması çalışır durumda mı?')['type']);
+
+        $production = $branch->forms()->where('form_nodes.title', '09-ÜRETİM PROSES KONTROL FORMU')->firstOrFail();
+        $this->assertSame(['Uygun', 'Uygun değil'], collect($production->fields)->firstWhere('label', 'TAT')['options']);
+
+        $thermometer = $branch->forms()->where('form_nodes.title', '11-TERMOMETRE DOĞRULAMA FORMU')->firstOrFail();
+        $this->assertSame('Aylıktan yıllığa', $thermometer->metadata['tablet_group']);
+    }
+
+    public function test_tablet_form_returns_branch_questions_and_manual_metadata(): void
+    {
+        [$user, $branch, $form, $customFields] = $this->makeAssignedForm();
+
+        $this->actingAs($user, 'sanctum')
+            ->getJson("/api/tablet/branches/{$branch->id}/forms")
+            ->assertOk()
+            ->assertJsonPath('forms.0.fields', $customFields)
+            ->assertJsonPath('forms.0.metadata.category', 'GENEL / GENERAL')
+            ->assertJsonPath('forms.0.metadata.shifts.0', '1. Vardiya');
+    }
+
+    public function test_submit_validates_and_saves_the_branch_override_questions(): void
+    {
+        [$user, $branch, $form] = $this->makeAssignedForm();
+        $endpoint = "/api/tablet/branches/{$branch->id}/forms/{$form->id}/submit";
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson($endpoint, ['shift' => '1. Vardiya', 'answers' => ['device_number' => 'T-04']])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('answers.temperature');
+
+        $this->postJson($endpoint, ['shift' => '1. Vardiya', 'answers' => [
+            'device_number' => 'T-04',
+            'temperature' => -18.5,
+        ]])->assertCreated();
+
+        $this->assertDatabaseHas('daily_submissions', [
+            'branch_id' => $branch->id,
+            'form_node_id' => $form->id,
+            'answers' => json_encode(['device_number' => 'T-04', 'temperature' => -18.5]),
+        ]);
+
+        $date = now($branch->timezone)->toDateString();
+        $reportUrl = "/api/reports?date={$date}&branch_id={$branch->id}";
+        $this->getJson($reportUrl)
+            ->assertOk()
+            ->assertJsonPath('branches.0.forms.0.submission.answer_rows.0.label', 'Termometre numarasını giriniz')
+            ->assertJsonPath('branches.0.forms.0.submission.answer_rows.1.value', -18.5);
+
+        $this->get("/api/reports/pdf?date={$date}&branch_id={$branch->id}")
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+    }
+
+    public function test_measurement_rules_are_returned_in_tablet_and_report(): void
+    {
+        $user = User::factory()->create(['role' => 'admin']);
+        $branch = Branch::create(['name' => 'Sınır test şubesi', 'timezone' => 'Europe/Istanbul']);
+        $fields = [['id' => 'tpm', 'label' => 'TPM', 'type' => 'number', 'required' => true, 'warning_max' => 20, 'alarm_max' => 24, 'corrective_action' => 'Yağı değiştirin']];
+        $form = FormNode::create(['type' => 'form', 'title' => 'Ölçüm', 'fields' => $fields, 'metadata' => [], 'active' => true]);
+        $branch->forms()->attach($form->id);
+        $this->actingAs($user, 'sanctum')->getJson("/api/tablet/branches/{$branch->id}/forms")
+            ->assertOk()->assertJsonPath('forms.0.fields.0.warning_max', 20)->assertJsonPath('forms.0.fields.0.alarm_max', 24);
+        $this->postJson("/api/tablet/branches/{$branch->id}/forms/{$form->id}/submit", ['answers' => ['tpm' => 25]])->assertCreated();
+        $this->getJson('/api/reports?date='.now($branch->timezone)->toDateString().'&branch_id='.$branch->id)
+            ->assertOk()->assertJsonPath('branches.0.forms.0.submission.answer_rows.0.value', 25)
+            ->assertJsonPath('branches.0.forms.0.submission.answer_rows.0.warning_max', 20)
+            ->assertJsonPath('branches.0.forms.0.submission.answer_rows.0.alarm_max', 24)
+            ->assertJsonPath('branches.0.forms.0.submission.answer_rows.0.corrective_action', 'Yağı değiştirin');
+        $this->get('/api/reports/pdf?date='.now($branch->timezone)->toDateString().'&branch_id='.$branch->id)->assertOk()->assertHeader('content-type', 'application/pdf');
+    }
+
+    public function test_assigned_shifts_are_specific_to_each_branch(): void
+    {
+        $user = User::factory()->create(['role' => 'admin']);
+        $first = Branch::create(['name' => 'Birinci', 'timezone' => 'Europe/Istanbul']);
+        $second = Branch::create(['name' => 'İkinci', 'timezone' => 'Europe/Istanbul']);
+        $form = FormNode::create(['type' => 'form', 'title' => 'Kontrol', 'fields' => [['id' => 'ok', 'label' => 'Uygun mu?', 'type' => 'checkbox', 'required' => true]], 'metadata' => [], 'active' => true]);
+        $first->forms()->attach($form->id); $second->forms()->attach($form->id);
+        $this->actingAs($user, 'sanctum')->putJson("/api/admin/branches/{$first->id}/forms/{$form->id}/shifts", ['shifts' => ['1. Vardiya']])->assertOk();
+        $this->putJson("/api/admin/branches/{$second->id}/forms/{$form->id}/shifts", ['shifts' => ['2. Vardiya']])->assertOk();
+        $this->getJson("/api/tablet/branches/{$first->id}/forms")->assertOk()->assertJsonPath('forms.0.metadata.shifts.0', '1. Vardiya');
+        $this->getJson("/api/tablet/branches/{$second->id}/forms")->assertOk()->assertJsonPath('forms.0.metadata.shifts.0', '2. Vardiya');
+        $this->postJson("/api/tablet/branches/{$first->id}/forms/{$form->id}/submit", ['shift' => '2. Vardiya', 'answers' => ['ok' => true]])->assertUnprocessable();
+        $this->postJson("/api/tablet/branches/{$first->id}/forms/{$form->id}/submit", ['shift' => '1. Vardiya', 'answers' => ['ok' => true]])->assertCreated();
+        $this->getJson("/api/tablet/branches/{$first->id}/forms")->assertJsonPath('forms.0.completed_shifts.0', '1. Vardiya');
+        $this->getJson("/api/admin/branches/{$second->id}/forms")->assertJsonPath("overrides.{$form->id}.shifts.0", '2. Vardiya');
+    }
+
+    public function test_hidden_conditional_required_question_does_not_block_submission(): void
+    {
+        $user = User::factory()->create(['role' => 'admin']);
+        $branch = Branch::create(['name' => 'Koşul testi', 'timezone' => 'Europe/Istanbul']);
+        $form = FormNode::create(['type' => 'form', 'title' => 'Koşul', 'fields' => [
+            ['id' => 'issue', 'label' => 'Sorun var mı?', 'type' => 'checkbox', 'required' => true],
+            ['id' => 'details', 'label' => 'Sorunu açıklayın', 'type' => 'text', 'required' => true, 'visible_if' => ['field_id' => 'issue', 'equals' => true]],
+        ], 'metadata' => [], 'active' => true]);
+        $branch->forms()->attach($form->id);
+        $this->actingAs($user, 'sanctum')->postJson("/api/tablet/branches/{$branch->id}/forms/{$form->id}/submit", ['answers' => ['issue' => true]])->assertUnprocessable()->assertJsonValidationErrors('answers.details');
+        $this->postJson("/api/tablet/branches/{$branch->id}/forms/{$form->id}/submit", ['answers' => ['issue' => false]])->assertCreated();
+    }
+
+    public function test_question_notes_are_saved_and_returned_in_reports(): void
+    {
+        $user = User::factory()->create(['role' => 'admin']);
+        $branch = Branch::create(['name' => 'Açıklama şubesi', 'timezone' => 'Europe/Istanbul']);
+        $form = FormNode::create(['type' => 'form', 'title' => 'Kontrol', 'fields' => [
+            ['id' => 'ok', 'label' => 'Uygun mu?', 'type' => 'checkbox', 'required' => true],
+            ['id' => 'temperature', 'label' => 'Sıcaklık', 'type' => 'temperature', 'required' => true],
+        ], 'metadata' => [], 'active' => true]);
+        $branch->forms()->attach($form->id);
+        $url = "/api/tablet/branches/{$branch->id}/forms/{$form->id}/submit";
+        $this->actingAs($user, 'sanctum')->postJson($url, ['answers' => ['ok' => false, 'temperature' => 5], 'notes' => ['ok' => str_repeat('a', 2001)]])->assertUnprocessable();
+        $this->postJson($url, ['shift' => '1. Vardiya', 'answers' => ['ok' => false, 'temperature' => 5], 'notes' => ['ok' => 'Ambalaj hasarlı', 'temperature' => 'Tekrar ölçüldü', 'unknown' => 'saklanmamalı']])->assertCreated();
+        $this->assertDatabaseHas('daily_submissions', ['form_node_id' => $form->id, 'notes' => json_encode(['ok' => 'Ambalaj hasarlı', 'temperature' => 'Tekrar ölçüldü'])]);
+        $report = '/api/reports?date='.now($branch->timezone)->toDateString().'&branch_id='.$branch->id;
+        $this->getJson($report)->assertOk()->assertJsonPath('branches.0.forms.0.submission.answer_rows.0.note', 'Ambalaj hasarlı')->assertJsonPath('branches.0.forms.0.submission.answer_rows.1.note', 'Tekrar ölçüldü');
+        $this->assertSame('Ambalaj hasarlı', $this->getJson($report)->json()['branches'][0]['forms'][0]['submissions_by_shift']['1. Vardiya']['notes']['ok']);
+        $this->get('/api/reports/pdf?date='.now($branch->timezone)->toDateString().'&branch_id='.$branch->id)->assertOk();
+    }
+
+    public function test_required_checkbox_accepts_no_as_a_real_answer(): void
+    {
+        $user = User::factory()->create(['role' => 'branch_user']);
+        $branch = Branch::create(['name' => 'HuQQabaz Garden', 'timezone' => 'Europe/Istanbul']);
+        $user->branches()->attach($branch->id);
+        $form = FormNode::create([
+            'type' => 'form',
+            'title' => 'Mal kabul kontrolü',
+            'fields' => [['id' => 'package_ok', 'label' => 'Ambalaj uygun mu?', 'type' => 'checkbox', 'required' => true]],
+            'metadata' => [],
+            'active' => true,
+        ]);
+        $branch->forms()->attach($form->id);
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson("/api/tablet/branches/{$branch->id}/forms/{$form->id}/submit", ['answers' => ['package_ok' => false]])
+            ->assertCreated();
+
+        $this->assertDatabaseHas('daily_submissions', [
+            'branch_id' => $branch->id,
+            'form_node_id' => $form->id,
+            'answers' => json_encode(['package_ok' => false]),
+        ]);
+    }
+
+    public function test_draft_or_future_forms_stay_hidden_even_when_active(): void
+    {
+        $user = User::factory()->create(['role' => 'branch_user']);
+        $branch = Branch::create(['name' => 'Test Şube', 'timezone' => 'Europe/Istanbul']);
+        $user->branches()->attach($branch->id);
+        $today = now($branch->timezone)->toDateString();
+
+        $draft = FormNode::create([
+            'type' => 'form',
+            'title' => 'Aktif işaretli taslak',
+            'fields' => [['id' => 'answer', 'label' => 'Yanıt', 'type' => 'text', 'required' => false]],
+            'metadata' => ['version_status' => 'draft'],
+            'active' => true,
+        ]);
+        $future = FormNode::create([
+            'type' => 'form',
+            'title' => 'İleri tarihli form',
+            'fields' => [['id' => 'answer', 'label' => 'Yanıt', 'type' => 'text', 'required' => false]],
+            'metadata' => ['version_status' => 'approved', 'valid_from' => now($branch->timezone)->addDay()->toDateString()],
+            'active' => true,
+        ]);
+        $branch->forms()->attach([$draft->id, $future->id]);
+
+        $this->actingAs($user, 'sanctum')
+            ->getJson("/api/tablet/branches/{$branch->id}/forms")
+            ->assertOk()
+            ->assertJsonCount(0, 'forms');
+
+        $this->postJson("/api/tablet/branches/{$branch->id}/forms/{$draft->id}/submit", ['answers' => ['answer' => 'test']])
+            ->assertNotFound();
+
+        $this->getJson("/api/reports?date={$today}&branch_id={$branch->id}")
+            ->assertOk()
+            ->assertJsonPath('branches.0.forms', []);
+    }
+
+    public function test_admin_can_edit_and_deactivate_branch_without_deleting_its_assignments(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $branch = Branch::create(['name' => 'Düzenlenecek şube', 'country_code' => 'TR', 'timezone' => 'Europe/Istanbul']);
+        $form = FormNode::create([
+            'type' => 'form',
+            'title' => 'Atanmış form',
+            'fields' => [],
+            'metadata' => [],
+            'active' => false,
+        ]);
+        $branch->forms()->attach($form->id);
+
+        $this->actingAs($admin, 'sanctum')
+            ->putJson("/api/admin/branches/{$branch->id}", ['name' => 'Yeni şube adı', 'timezone' => 'Asia/Muscat'])
+            ->assertOk()
+            ->assertJsonPath('name', 'Yeni şube adı')
+            ->assertJsonPath('timezone', 'Asia/Muscat');
+
+        $this->putJson("/api/admin/branches/{$branch->id}", ['active' => false])
+            ->assertOk()
+            ->assertJsonPath('active', false);
+
+        $this->getJson('/api/admin/branches')
+            ->assertOk()
+            ->assertJsonPath('0.active', false);
+        $this->getJson('/api/branches')->assertOk()->assertJsonMissing(['id' => $branch->id]);
+        $this->getJson("/api/tablet/branches/{$branch->id}/forms")->assertNotFound();
+
+        $this->deleteJson("/api/admin/branches/{$branch->id}")
+            ->assertStatus(409)
+            ->assertJsonPath('message', 'Bu şubede form ataması, kullanıcı veya geçmiş kayıt var. Verileri korumak için şubeyi silmek yerine pasife alın.');
+
+        $this->assertDatabaseHas('branch_forms', ['branch_id' => $branch->id, 'form_node_id' => $form->id]);
+    }
+
+    public function test_admin_can_remove_a_branch_without_related_records(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $branch = Branch::create(['name' => 'Boş şube', 'timezone' => 'Europe/Istanbul']);
+
+        $this->actingAs($admin, 'sanctum')
+            ->deleteJson("/api/admin/branches/{$branch->id}")
+            ->assertNoContent();
+
+        $this->assertDatabaseMissing('branches', ['id' => $branch->id]);
+    }
+
+    public function test_branch_override_accepts_a_form_with_no_questions_yet(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $branch = Branch::create(['name' => 'Test Şube', 'timezone' => 'Europe/Istanbul']);
+        $form = FormNode::create([
+            'type' => 'form',
+            'title' => 'Yeni form şablonu',
+            'fields' => [],
+            'metadata' => ['version_status' => 'draft'],
+            'active' => false,
+        ]);
+        $this->actingAs($admin, 'sanctum');
+        $this->putJson("/api/admin/branches/{$branch->id}/forms", ['form_ids' => [$form->id]])
+            ->assertOk();
+
+        $this->putJson("/api/admin/branches/{$branch->id}/forms/{$form->id}", [
+                'title' => 'Şube formu',
+                'fields' => [],
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true);
+
+        $this->assertDatabaseHas('branch_forms', [
+            'branch_id' => $branch->id,
+            'form_node_id' => $form->id,
+            'custom_fields' => '[]',
+        ]);
+    }
+
+    /** @return array{User, Branch, FormNode, array<int, array<string, mixed>>} */
+    private function makeAssignedForm(): array
+    {
+        $user = User::factory()->create(['role' => 'branch_user']);
+        $branch = Branch::create(['name' => 'HuQQabaz Ataşehir', 'timezone' => 'Europe/Istanbul']);
+        $user->branches()->attach($branch->id);
+
+        $form = FormNode::create([
+            'type' => 'form',
+            'title' => 'Dolap sıcaklık kontrolü',
+            'fields' => [['id' => 'global_only', 'label' => 'Global alan', 'type' => 'text', 'required' => true]],
+            'metadata' => ['category' => 'GENEL / GENERAL', 'frequency' => 'Günlük', 'shifts' => ['1. Vardiya']],
+            'active' => true,
+        ]);
+        $customFields = [
+            ['id' => 'device_number', 'label' => 'Termometre numarasını giriniz', 'type' => 'text', 'required' => true],
+            ['id' => 'temperature', 'label' => 'Ölçülen sıcaklığı giriniz', 'type' => 'temperature', 'unit' => '°C', 'required' => true],
+        ];
+        $branch->forms()->attach($form->id, ['custom_fields' => json_encode($customFields)]);
+
+        return [$user, $branch, $form, $customFields];
+    }
+}

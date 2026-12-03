@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="tr"><meta charset="utf-8"><style>
+body{font-family:DejaVu Sans,sans-serif;color:#25332e;font-size:11px}h1{font-size:23px;margin-bottom:4px}h2{font-size:16px;margin:24px 0 8px;color:#42695d}.muted{color:#718078}table{width:100%;border-collapse:collapse}th,td{padding:8px;border:1px solid #dce4df;text-align:left;vertical-align:top}th{background:#edf3ef}.ok{color:#287251}.missing{color:#a25236}.answers{white-space:pre-wrap}.answer-row{margin:0 0 4px}.answer-label{font-weight:bold}
+</style><body>
+<h1>Günlük Şube Form Raporu</h1><div class="muted">Tarih: {{ $date }}</div>
+@foreach($branches as $branch)
+<h2>{{ $branch['branch'] }}</h2><table><thead><tr><th>Form</th><th>Durum</th><th>Gönderen / saat</th><th>Cevaplar</th></tr></thead><tbody>
+@foreach($branch['forms'] as $form)<tr><td>{{ $form['title'] }}</td><td class="{{ $form['submission'] ? 'ok' : 'missing' }}">{{ $form['submission'] ? 'Tamamlandı' : 'Eksik' }}</td><td>{{ $form['submission']['user'] ?? '' }} {{ $form['submission']['submitted_at'] ?? '' }}</td><td class="answers">@if($form['submission'])@foreach($form['submission']['answer_rows'] as $answer)<div class="answer-row"><span class="answer-label">{{ $answer['label'] }}:</span> @if($answer['value'] === null || $answer['value'] === '')Cevap yok @elseif(is_bool($answer['value'])){{ $answer['value'] ? 'Evet' : 'Hayır' }}@else{{ is_array($answer['value']) ? json_encode($answer['value'], JSON_UNESCAPED_UNICODE) : $answer['value'] }}{{ $answer['unit'] ? ' '.$answer['unit'] : '' }}@endif @if(is_numeric($answer['value']) && (($answer['alarm_min'] !== null && $answer['value'] < $answer['alarm_min']) || ($answer['alarm_max'] !== null && $answer['value'] > $answer['alarm_max'])))<strong class="missing">Kritik {{ $answer['corrective_action'] ? "· ".$answer['corrective_action'] : "" }}</strong>@elseif(is_numeric($answer['value']) && (($answer['warning_min'] !== null && $answer['value'] < $answer['warning_min']) || ($answer['warning_max'] !== null && $answer['value'] > $answer['warning_max'])))<strong class="missing">Uyarı</strong>@endif @if(!empty($answer['note']))<div><strong>Açıklama:</strong> {{ $answer['note'] }}</div>@endif</div>
+@endforeach @endif</td></tr>@endforeach
+</tbody></table>@endforeach
+</body></html>

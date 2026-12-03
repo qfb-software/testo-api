@@ -1,0 +1,595 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\Branch;
+use App\Models\DailySubmission;
+use App\Models\FormNode;
+use App\Models\TrainingDocument;
+use App\Models\User;
+use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Database\QueryException;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
+
+class TestoController extends Controller
+{
+    public function login(Request $request)
+    {
+        $credentials = $request->validate(['email' => ['required', 'email'], 'password' => ['required', 'string']]);
+        $user = User::where('email', $credentials['email'])->first();
+        if (! $user || ! $user->is_active || ! Hash::check($credentials['password'], $user->password)) {
+            return response()->json(['message' => 'E-posta veya şifre hatalı.'], 422);
+        }
+        Auth::guard('web')->login($user);
+        $request->session()->regenerate();
+
+        return response()->json(['user' => $user->only('id', 'name', 'email', 'role')]);
+    }
+
+    public function mobileLogin(Request $request)
+    {
+        $credentials = $request->validate(['email' => ['required', 'email'], 'password' => ['required', 'string'], 'device_name' => ['required', 'string', 'max:120']]);
+        $user = User::where('email', $credentials['email'])->first();
+        if (! $user || ! $user->is_active || ! Hash::check($credentials['password'], $user->password)) {
+            return response()->json(['message' => 'E-posta veya şifre hatalı.'], 422);
+        }
+
+        return response()->json(['token' => $user->createToken($credentials['device_name'], ['tablet'], now()->addDays(30))->plainTextToken, 'user' => $user->only('id', 'name', 'email', 'role')]);
+    }
+
+    public function branches(Request $request)
+    {
+        $user = $request->user();
+        $branches = $user->isAdmin() ? Branch::where('active', true) : $user->branches()->where('active', true);
+
+        return $branches->orderBy('name')->get(['branches.id', 'name', 'country_code', 'timezone', 'active']);
+    }
+
+    public function adminBranches()
+    {
+        return Branch::orderBy('name')->get(['id', 'name', 'country_code', 'timezone', 'active', 'shift_schedule']);
+    }
+
+    public function createBranch(Request $request)
+    {
+        $data = $request->validate(['name' => ['required', 'string', 'max:120'], 'country_code' => ['nullable', 'string', 'size:2'], 'timezone' => ['required', 'timezone']]);
+
+        return Branch::create($data);
+    }
+
+    public function updateBranch(Request $request, Branch $branch)
+    {
+        $data = $request->validate([
+            'name' => ['sometimes', 'required', 'string', 'max:120'],
+            'country_code' => ['sometimes', 'nullable', 'string', 'size:2'],
+            'timezone' => ['sometimes', 'required', 'timezone'],
+            'active' => ['sometimes', 'boolean'],
+            'shift_schedule' => ['nullable', 'array'],
+            'shift_schedule.*.start' => ['required', 'date_format:H:i'],
+            'shift_schedule.*.end' => ['required', 'date_format:H:i', 'different:shift_schedule.*.start'],
+        ]);
+        $branch->update($data);
+
+        return $branch->refresh()->only(['id', 'name', 'country_code', 'timezone', 'active', 'shift_schedule']);
+    }
+
+    public function deleteBranch(Branch $branch)
+    {
+        $hasDependencies = $branch->forms()->exists()
+            || $branch->users()->exists()
+            || $branch->submissions()->exists()
+            || DB::table('missing_form_reminders')->where('branch_id', $branch->id)->exists();
+
+        if ($hasDependencies) {
+            return response()->json(['message' => 'Bu şubede form ataması, kullanıcı veya geçmiş kayıt var. Verileri korumak için şubeyi silmek yerine pasife alın.'], 409);
+        }
+
+        $branch->delete();
+
+        return response()->noContent();
+    }
+
+    public function nodes()
+    {
+        return FormNode::orderBy('parent_id')->orderBy('position')->get();
+    }
+
+    public function createNode(Request $request)
+    {
+        $data = $request->validate([
+            'parent_id' => ['nullable', 'exists:form_nodes,id'],
+            'type' => ['required', Rule::in(['folder', 'form'])],
+            'title' => ['required', 'string', 'max:160'],
+            'fields' => ['nullable', 'array'],
+            'metadata' => ['nullable', 'array'],
+            'position' => ['integer', 'min:0'],
+        ]);
+        if (! empty($data['parent_id']) && FormNode::whereKey($data['parent_id'])->value('type') !== 'folder') {
+            return response()->json(['message' => 'İçerik yalnızca bir klasörün altına eklenebilir.'], 422);
+        }
+        if (($data['type'] ?? null) === 'form') {
+            $data['fields'] = $this->validateFields($data['fields'] ?? []);
+        } else {
+            $data['fields'] = null;
+        }
+        if ($data['type'] === 'form') {
+            $data['metadata'] = $this->validateFormMetadata($data['metadata'] ?? []);
+        }
+
+        return FormNode::create($data);
+    }
+
+    public function deleteNode(FormNode $node)
+    {
+        if ($node->type === 'folder') {
+            DB::transaction(function () use ($node) {
+                $node->children()->update(['parent_id' => $node->parent_id]);
+                $node->delete();
+            });
+            return response()->noContent();
+        }
+        if (DailySubmission::where('form_node_id', $node->id)->exists()) {
+            return response()->json(['message' => 'Bu formun cevap kayıtları var. Geçmiş raporları korumak için formu pasife alabilirsiniz.'], 409);
+        }
+        DB::transaction(function () use ($node) {
+            DB::table('branch_forms')->where('form_node_id', $node->id)->delete();
+            $node->delete();
+        });
+
+        return response()->noContent();
+    }
+
+    public function updateFormMode(Request $request, FormNode $node)
+    {
+        abort_unless($node->type === 'form', 404);
+        abort_if(($node->metadata['version_status'] ?? null) === 'archived', 409, 'Arşivlenmiş form değiştirilemez.');
+        $data = $request->validate(['form_mode' => ['required', Rule::in(['required', 'optional'])]]);
+        $metadata = $node->metadata ?? [];
+        $metadata['form_mode'] = $data['form_mode'];
+        $node->update(['metadata' => $metadata]);
+        return response()->json(['form_mode' => $metadata['form_mode']]);
+    }
+
+    public function updateNode(Request $request, FormNode $node)
+    {
+        $data = $request->validate(['title' => ['sometimes', 'required', 'string', 'max:160'], 'parent_id' => ['sometimes', 'nullable', 'exists:form_nodes,id'], 'fields' => ['sometimes', 'array'], 'metadata' => ['sometimes', 'array'], 'active' => ['sometimes', 'boolean']]);
+        if ($node->type === 'form' && ($node->metadata['version_status'] ?? null) === 'approved' && array_intersect(['title', 'fields', 'metadata'], array_keys($data))) {
+            return response()->json(['message' => 'Onaylı form salt okunurdur. Değişiklik için önce taslak sürüm oluşturun.'], 409);
+        }
+        if ($node->type === 'form' && ($data['metadata']['version_status'] ?? null) === 'approved' && ($node->metadata['version_status'] ?? null) !== 'approved') {
+            $effectiveMetadata = $data['metadata'];
+            if (empty($effectiveMetadata['valid_from']) || empty($effectiveMetadata['category']) || empty($effectiveMetadata['frequency']) || empty($node->fields)) {
+                return response()->json(['message' => 'Yayın öncesinde başlangıç tarihi, kategori, sıklık ve en az bir doğrulanmış alan tanımlayın.'], 422);
+            }
+        }
+        if ($node->type === 'folder' && array_key_exists('title', $data) && $node->children()->where('type', 'form')->get()->contains(fn (FormNode $child) => ($child->metadata['version_status'] ?? null) === 'approved')) {
+            return response()->json(['message' => 'Onaylı el kitabı sürümünün adı değiştirilemez.'], 409);
+        }
+        if (($node->metadata['version_status'] ?? null) === 'archived' && array_intersect(['title', 'parent_id', 'fields', 'metadata', 'active'], array_keys($data))) {
+            return response()->json(['message' => 'Arşiv sürümü salt okunurdur.'], 409);
+        }
+        if (array_key_exists('parent_id', $data)) {
+            if ($data['parent_id'] && FormNode::whereKey($data['parent_id'])->value('type') !== 'folder') {
+                return response()->json(['message' => 'İçerik yalnızca bir klasörün altına taşınabilir.'], 422);
+            }
+            $parentId = $data['parent_id'];
+            while ($parentId) {
+                if ((int) $parentId === $node->id) {
+                    return response()->json(['message' => 'Bir klasör kendi alt öğesine taşınamaz.'], 422);
+                }
+                $parentId = FormNode::whereKey($parentId)->value('parent_id');
+            }
+        }
+        if ($node->type === 'form' && array_key_exists('fields', $data)) {
+            $data['fields'] = $this->validateFields($data['fields']);
+        }
+        if ($node->type === 'form' && array_key_exists('metadata', $data)) {
+            $data['metadata'] = $this->validateFormMetadata($data['metadata']);
+        }
+        $node->update($data);
+
+        return $node->refresh();
+    }
+
+    public function copyFolder(FormNode $node)
+    {
+        abort_unless($node->type === 'folder', 422, 'Bir klasör seçin.');
+        $copy = DB::transaction(function () use ($node) {
+            $duplicate = function (FormNode $source, ?int $parentId, bool $root = false) use (&$duplicate): FormNode {
+                $metadata = $source->metadata ?? [];
+                if ($source->type === 'form') {
+                    $metadata['version_status'] = 'draft';
+                } else {
+                    unset($metadata['version_status']);
+                }
+                $created = FormNode::create([
+                    'parent_id' => $parentId, 'type' => $source->type,
+                    'title' => $root ? mb_substr($source->title.' (Kopya)', 0, 160) : $source->title,
+                    'fields' => $source->fields, 'metadata' => $metadata,
+                    'position' => $source->position, 'active' => false,
+                ]);
+                foreach ($source->children as $child) $duplicate($child, $created->id);
+                return $created;
+            };
+            return $duplicate($node, $node->parent_id, true);
+        });
+        return response()->json($copy, 201);
+    }
+
+    public function createDraftVersion(FormNode $node)
+    {
+        $sourceFolder = $node->type === 'folder' ? $node : $node->parent;
+        abort_unless($sourceFolder && $sourceFolder->type === 'folder', 422, 'Bir el kitabı sürümü seçin.');
+        $versionName = $sourceFolder->title;
+        $baseTitle = $versionName.' · Taslak';
+        $title = $baseTitle;
+        $copy = 2;
+        while (FormNode::where('parent_id', $sourceFolder->parent_id)->where('type', 'folder')->where('title', $title)->exists()) {
+            $title = $baseTitle.' '.$copy++;
+        }
+
+        $draft = DB::transaction(function () use ($sourceFolder, $title): FormNode {
+            $folder = FormNode::create(['parent_id' => $sourceFolder->parent_id, 'type' => 'folder', 'title' => $title, 'position' => ((int) FormNode::where('parent_id', $sourceFolder->parent_id)->max('position')) + 1]);
+            foreach ($sourceFolder->children()->where('type', 'form')->get() as $form) {
+                $metadata = $form->metadata ?? [];
+                $metadata['version'] = $title;
+                $metadata['version_status'] = 'draft';
+                $metadata['valid_from'] = null;
+                FormNode::create(['parent_id' => $folder->id, 'type' => 'form', 'title' => $form->title, 'fields' => $form->fields ?? [], 'metadata' => $metadata, 'position' => $form->position, 'active' => false]);
+            }
+
+            return $folder->load('children');
+        });
+
+        return response()->json($draft, 201);
+    }
+
+    public function reorderNodes(Request $request)
+    {
+        $data = $request->validate(['items' => ['required', 'array'], 'items.*.id' => ['required', 'integer', 'exists:form_nodes,id'], 'items.*.parent_id' => ['nullable', 'integer'], 'items.*.position' => ['required', 'integer', 'min:0']]);
+        DB::transaction(function () use ($data): void {
+            foreach ($data['items'] as $item) {
+                FormNode::whereKey($item['id'])->update(['parent_id' => $item['parent_id'], 'position' => $item['position']]);
+            }
+        });
+
+        return response()->json(['ok' => true]);
+    }
+
+    public function assignForms(Request $request, Branch $branch)
+    {
+        $data = $request->validate(['form_ids' => ['present', 'array'], 'form_ids.*' => ['integer', 'exists:form_nodes,id']]);
+        $forms = FormNode::whereIn('id', $data['form_ids'])->where('type', 'form')->pluck('id')->all();
+        if (count($forms) !== count($data['form_ids']) || count($forms) !== count(array_unique($data['form_ids']))) {
+            return response()->json(['message' => 'Yalnızca farklı form öğeleri şubeye atanabilir.'], 422);
+        }
+        $sync = collect($forms)->values()->mapWithKeys(fn ($id, $position) => [$id => ['position' => $position]])->all();
+        $branch->forms()->sync($sync);
+
+        return response()->json(['ok' => true]);
+    }
+
+    public function branchAssignments(Branch $branch)
+    {
+        $forms = $branch->forms()->where('form_nodes.type', 'form')->orderBy('branch_forms.position')->get();
+
+        return response()->json([
+            'form_ids' => $forms->pluck('id'),
+            'overrides' => $forms->mapWithKeys(fn (FormNode $form) => [$form->id => [
+                'title' => $form->pivot->custom_title ?: $form->title,
+                'fields' => $form->pivot->custom_fields ? json_decode($form->pivot->custom_fields, true) : $form->fields,
+                'position' => $form->pivot->position,
+                'shifts' => $form->pivot->shifts ? json_decode($form->pivot->shifts, true) : ($form->metadata['shifts'] ?? []),
+            ]]),
+        ]);
+    }
+
+    public function updateAssignedShifts(Request $request, Branch $branch, FormNode $form)
+    {
+        abort_unless($form->type === 'form' && $branch->forms()->whereKey($form->id)->exists(), 404);
+        $data = $request->validate(['shifts' => ['required', 'array', 'min:1', 'max:2'], 'shifts.*' => ['distinct', Rule::in(['1. Vardiya', '2. Vardiya'])]]);
+        $branch->forms()->updateExistingPivot($form->id, ['shifts' => json_encode($data['shifts'])]);
+        return response()->json(['shifts' => $data['shifts']]);
+    }
+
+    private function assignedShifts(FormNode $form): array
+    {
+        return $form->pivot?->shifts !== null ? (json_decode($form->pivot->shifts, true) ?: []) : ($form->metadata['shifts'] ?? []);
+    }
+
+    public function updateBranchForm(Request $request, Branch $branch, FormNode $form)
+    {
+        abort_unless($form->type === 'form' && $branch->forms()->whereKey($form->id)->exists(), 404);
+        abort_unless(($form->metadata['version_status'] ?? null) !== 'approved', 409, 'Onaylı form salt okunurdur. Değişiklik için yeni taslak sürüm oluşturun.');
+        $data = $request->validate(['title' => ['required', 'string', 'max:160'], 'fields' => ['present', 'array']]);
+        $data['fields'] = $this->validateFields($data['fields']);
+        $branch->forms()->updateExistingPivot($form->id, ['custom_title' => $data['title'], 'custom_fields' => json_encode($data['fields'], JSON_UNESCAPED_UNICODE)]);
+
+        return response()->json(['ok' => true]);
+    }
+
+    public function tabletForms(Request $request, Branch $branch)
+    {
+        abort_unless($branch->active, 404);
+        abort_unless($this->canAccessBranch($request->user(), $branch), 403);
+        $today = now($branch->timezone)->toDateString();
+        $forms = $branch->forms()->with('parent')->where('type', 'form')->where('form_nodes.active', true)->orderBy('branch_forms.position')->get()
+            ->filter(fn (FormNode $form) => $this->isPublishedForDate($form, $today));
+        $submitted = DailySubmission::where('branch_id', $branch->id)->whereDate('submission_date', $today)->get(['form_node_id', 'shift'])->groupBy('form_node_id');
+
+        return response()->json(['branch' => $branch->only('id', 'name', 'timezone'), 'date' => $today, 'forms' => $forms->map(fn (FormNode $form) => $form->only('id', 'parent_id', 'position') + ['title' => $form->pivot->custom_title ?: $form->title, 'fields' => $this->assignedFields($form), 'metadata' => array_merge($form->metadata ?? [], ['shifts' => $this->assignedShifts($form)]), 'folder' => $form->parent?->title, 'completed' => $submitted->has($form->id), 'completed_shifts' => ($submitted->get($form->id) ?? collect())->pluck('shift')->values()])]);
+    }
+
+    public function submit(Request $request, Branch $branch, FormNode $form)
+    {
+        abort_unless($branch->active, 404);
+        abort_unless($this->canAccessBranch($request->user(), $branch), 403);
+        $today = now($branch->timezone)->toDateString();
+        abort_unless($form->type === 'form' && $form->active && $this->isPublishedForDate($form, $today), 404);
+        $assignment = $branch->forms()->whereKey($form->id)->first();
+        abort_unless($assignment !== null, 404);
+        $data = $request->validate(['answers' => ['required', 'array'], 'shift' => ['nullable', 'string', 'max:80'], 'notes' => ['sometimes', 'array'], 'notes.*' => ['nullable', 'string', 'max:2000']]);
+        $shift = $data['shift'] ?? '';
+        $allowedShifts = $this->assignedShifts($assignment);
+        if ($allowedShifts && ! in_array($shift, $allowedShifts, true)) return response()->json(['message' => 'Bu form için geçerli bir vardiya seçin.'], 422);
+        if ($shift && isset(($branch->shift_schedule ?? [])[$shift])) {
+            $hours = $branch->shift_schedule[$shift];
+            $clock = now($branch->timezone)->format('H:i');
+            $open = $hours['start'] < $hours['end'] ? ($clock >= $hours['start'] && $clock < $hours['end']) : ($clock >= $hours['start'] || $clock < $hours['end']);
+            if (! $open) {
+                $next = now($branch->timezone)->setTimeFromTimeString($hours['start']);
+                if ($next->lessThanOrEqualTo(now($branch->timezone))) $next->addDay();
+                return response()->json(['message' => $shift.' henüz açık değil. Başlamasına '.$next->diffForHumans(now($branch->timezone), true).' kaldı.'], 422);
+            }
+        }
+
+        $fields = $this->assignedFields($assignment);
+        $rules = [];
+        foreach ($fields as $field) {
+            if (! isset($field['id'], $field['type'])) {
+                continue;
+            }
+            if (! empty($field['visible_if']['field_id']) && (($data['answers'][$field['visible_if']['field_id']] ?? null) !== ($field['visible_if']['equals'] ?? null))) {
+                continue;
+            }
+            $rules['answers.'.$field['id']] = [
+                $field['type'] === 'checkbox'
+                    ? (! empty($field['required']) ? 'present' : 'sometimes')
+                    : (! empty($field['required']) ? 'required' : 'nullable'),
+                match ($field['type']) {
+                'number', 'temperature' => ['numeric'],
+                'date' => ['date_format:Y-m-d'],
+                'checkbox' => ['boolean'],
+                'select' => [Rule::in($field['options'] ?? [])],
+                default => ['string', 'max:5000'],
+                },
+            ];
+        }
+        $validated = validator($data, $rules)->validate();
+        $visibleIds = collect($fields)->filter(fn ($field) => empty($field['visible_if']['field_id']) || (($data['answers'][$field['visible_if']['field_id']] ?? null) === ($field['visible_if']['equals'] ?? null)))->pluck('id')->all();
+        $notes = array_filter(array_intersect_key($data['notes'] ?? [], array_flip($visibleIds)), fn ($value) => is_string($value) && trim($value) !== '');
+        try {
+            $submission = DailySubmission::create([
+                'branch_id' => $branch->id,
+                'form_node_id' => $form->id,
+                'user_id' => $request->user()->id,
+                'submission_date' => $today,
+                'shift' => $shift,
+                'answers' => $validated['answers'],
+                'notes' => $notes,
+                'submitted_at' => now($branch->timezone),
+            ]);
+        } catch (QueryException) {
+            return response()->json(['message' => 'Bu form bugün zaten gönderilmiş.'], 409);
+        }
+
+        return response()->json(['ok' => true, 'submitted_at' => $submission->submitted_at], 201);
+    }
+
+    public function reports(Request $request)
+    {
+        $data = $request->validate(['date' => ['required', 'date_format:Y-m-d'], 'branch_id' => ['nullable', 'exists:branches,id']]);
+        $query = Branch::with(['forms' => fn ($q) => $q->where('type', 'form')->where('form_nodes.active', true)->orderBy('branch_forms.position')])->where('active', true)->orderBy('name');
+        if (! $request->user()->isAdmin()) {
+            $query->whereIn('id', $request->user()->branches()->select('branches.id'));
+        }
+        if (! empty($data['branch_id'])) {
+            $query->whereKey($data['branch_id']);
+        }
+        $branches = $query->get();
+        $branches->each(fn (Branch $branch) => $branch->setRelation(
+            'forms',
+            $branch->forms->filter(fn (FormNode $form) => $this->isPublishedForDate($form, $data['date']))->values(),
+        ));
+        $rows = $branches->map(function (Branch $branch) use ($data) {
+            $submitted = DailySubmission::with(['user:id,name'])->where('branch_id', $branch->id)->whereDate('submission_date', $data['date'])->get()->groupBy('form_node_id');
+
+            return ['branch' => $branch->name, 'branch_id' => $branch->id, 'forms' => $branch->forms->map(function (FormNode $form) use ($submitted) {
+                $entries = $submitted->get($form->id, collect());
+                $entry = $entries->last();
+                $answers = $entry?->answers ?? [];
+                $notes = $entry?->notes ?? [];
+                $answerRows = collect($this->assignedFields($form))->map(function (array $field) use ($answers, $notes): array {
+                    $id = $field['id'] ?? '';
+
+                    return [
+                        'id' => $id,
+                        'label' => $field['label'] ?? $id,
+                        'unit' => $field['unit'] ?? null,
+                        'warning_min' => $field['warning_min'] ?? null,
+                        'warning_max' => $field['warning_max'] ?? null,
+                        'alarm_min' => $field['alarm_min'] ?? null,
+                        'alarm_max' => $field['alarm_max'] ?? null,
+                        'corrective_action' => $field['corrective_action'] ?? null,
+                        'value' => array_key_exists($id, $answers) ? $answers[$id] : null,
+                        'note' => $notes[$id] ?? null,
+                    ];
+                })->values();
+
+                return ['id' => $form->id, 'title' => $form->pivot->custom_title ?: $form->title, 'form_mode' => $form->metadata['form_mode'] ?? 'required', 'shifts' => $this->assignedShifts($form), 'submissions_by_shift' => $entries->mapWithKeys(fn ($record) => [$record->shift ?: 'Belirtilmemiş' => ['user' => $record->user?->name, 'submitted_at' => $record->submitted_at, 'answers' => $record->answers, 'notes' => $record->notes ?? []]]) , 'submission' => $entry ? ['answers' => $answers, 'answer_rows' => $answerRows, 'submitted_at' => $entry->submitted_at, 'shift' => $entry->shift, 'user' => $entry->user?->name] : null];
+            })];
+        });
+
+        return response()->json(['date' => $data['date'], 'branches' => $rows]);
+    }
+
+    public function reportPdf(Request $request)
+    {
+        $data = $request->validate(['date' => ['required', 'date_format:Y-m-d'], 'branch_id' => ['nullable', 'exists:branches,id']]);
+        $payload = $this->reports($request)->getData(true);
+
+        return Pdf::loadView('reports.daily', $payload)->setPaper('a4', 'landscape')->download('testo-gunluk-rapor-'.$data['date'].'.pdf');
+    }
+
+    public function documents()
+    {
+        return TrainingDocument::latest()->get(['id', 'title', 'original_name', 'mime_type', 'created_at']);
+    }
+
+    public function uploadDocument(Request $request)
+    {
+        $data = $request->validate(['title' => ['required', 'string', 'max:160'], 'file' => ['required', 'file', 'mimes:pdf,doc,docx,jpg,jpeg,png,webp', 'max:25600']]);
+        $file = $data['file'];
+        $path = $file->store('training-library', 'local');
+
+        return TrainingDocument::create(['uploaded_by' => $request->user()->id, 'title' => $data['title'], 'original_name' => $file->getClientOriginalName(), 'mime_type' => $file->getMimeType(), 'file_path' => $path]);
+    }
+
+    public function downloadDocument(TrainingDocument $document)
+    {
+        abort_unless(Storage::disk('local')->exists($document->file_path), 404);
+
+        return Storage::disk('local')->download($document->file_path, $document->original_name, ['Content-Type' => $document->mime_type]);
+    }
+
+    public function createUser(Request $request)
+    {
+        $data = $request->validate(['name' => ['required', 'string', 'max:160'], 'email' => ['required', 'email', 'unique:users,email'], 'password' => ['required', 'string', 'min:12'], 'role' => ['required', Rule::in(['admin', 'branch_user'])], 'branch_ids' => ['array'], 'branch_ids.*' => ['integer', 'exists:branches,id'], 'notify_missing_forms' => ['boolean']]);
+        $user = User::create($data);
+        $user->branches()->syncWithPivotValues($data['branch_ids'] ?? [], ['notify_missing_forms' => $data['notify_missing_forms'] ?? false]);
+
+        return response()->json(['user' => $user->only('id', 'name', 'email', 'role')], 201);
+    }
+
+    public function users()
+    {
+        return User::with('branches:id,name')->orderBy('name')->get()->map(fn (User $user) => [
+            'id' => $user->id,
+            'name' => $user->name,
+            'email' => $user->email,
+            'role' => $user->role,
+            'active' => $user->is_active,
+            'notify_missing_forms' => (bool) $user->notify_missing_forms,
+            'branches' => $user->branches->pluck('name'),
+            'branch_ids' => $user->branches->pluck('id'),
+        ]);
+    }
+
+    public function updateUser(Request $request, User $user)
+    {
+        abort_if($user->role === 'super_admin' && $request->user()->id !== $user->id, 403, 'Süper yönetici hesabı düzenlenemez.');
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:160'],
+            'email' => ['required', 'email', Rule::unique('users', 'email')->ignore($user->id)],
+            'password' => ['nullable', 'string', 'min:12'],
+            'role' => ['required', Rule::in(['admin', 'branch_user', 'super_admin'])],
+            'active' => ['required', 'boolean'], 'branch_ids' => ['required', 'array'],
+            'branch_ids.*' => ['integer', 'exists:branches,id'], 'notify_missing_forms' => ['required', 'boolean'],
+        ]);
+        abort_if($data['role'] === 'super_admin' && $user->role !== 'super_admin', 403);
+        abort_if($user->id === $request->user()->id && (! $data['active'] || $data['role'] !== $user->role), 422, 'Kendi hesabınızın rolünü veya aktif durumunu değiştiremezsiniz.');
+        if ($user->role === 'super_admin') $data['role'] = 'super_admin';
+        DB::transaction(function () use ($user, $data) {
+            $user->name = $data['name']; $user->email = $data['email']; $user->role = $data['role'];
+            $user->is_active = $data['active']; $user->notify_missing_forms = $data['notify_missing_forms'];
+            if (! empty($data['password'])) $user->password = $data['password'];
+            $user->save();
+            $user->branches()->syncWithPivotValues($data['branch_ids'], ['notify_missing_forms' => $data['notify_missing_forms']]);
+            if (! $data['active'] || ! empty($data['password'])) $user->tokens()->delete();
+        });
+        return response()->json(['ok' => true]);
+    }
+
+    public function deleteUser(Request $request, User $user)
+    {
+        abort_if($user->id === $request->user()->id || $user->role === 'super_admin', 422, 'Bu hesap silinemez.');
+        if (DailySubmission::where('user_id', $user->id)->exists() || TrainingDocument::where('uploaded_by', $user->id)->exists()) {
+            return response()->json(['message' => 'Bu kullanıcının geçmiş kayıtları var. Kayıtları korumak için hesabı pasife alın.'], 409);
+        }
+        DB::transaction(function () use ($user) { $user->tokens()->delete(); $user->branches()->detach(); $user->delete(); });
+        return response()->noContent();
+    }
+
+    private function validateFields(array $fields): array
+    {
+        validator(['fields' => $fields], ['fields' => ['array', 'max:80'], 'fields.*.id' => ['required', 'alpha_dash', 'distinct'], 'fields.*.label' => ['required', 'string', 'max:500'], 'fields.*.type' => ['required', Rule::in(['text', 'number', 'temperature', 'date', 'checkbox', 'select'])], 'fields.*.required' => ['boolean'], 'fields.*.visible_if' => ['nullable', 'array'], 'fields.*.visible_if.field_id' => ['required_with:fields.*.visible_if', 'string', 'max:160'], 'fields.*.visible_if.equals' => ['present_with:fields.*.visible_if'], 'fields.*.help_text' => ['nullable', 'string', 'max:2000'], 'fields.*.unit' => ['nullable', 'string', 'max:24'], 'fields.*.options' => ['array', 'max:50'], 'fields.*.options.*' => ['string', 'max:160'], 'fields.*.min_entries' => ['nullable', 'integer', 'min:1', 'max:100'], 'fields.*.corrective_action' => ['nullable', 'string', 'max:1000'], 'fields.*.warning_min' => ['nullable', 'numeric'], 'fields.*.warning_max' => ['nullable', 'numeric'], 'fields.*.alarm_min' => ['nullable', 'numeric'], 'fields.*.alarm_max' => ['nullable', 'numeric']])->validate();
+        foreach ($fields as $field) {
+            if (isset($field['warning_min'], $field['warning_max']) && $field['warning_min'] > $field['warning_max']) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['fields' => 'Alt sınır üst sınırdan büyük olamaz.']);
+            }
+            if (($field['type'] ?? null) === 'select' && count(array_filter($field['options'] ?? [], fn ($option) => trim($option) !== '')) < 2) {
+                abort(422, 'Seçim sorusu için en az iki seçenek tanımlayın.');
+            }
+        }
+
+        return $fields;
+    }
+
+    /** @return array<int, array<string, mixed>> */
+    private function assignedFields(FormNode $form): array
+    {
+        $customFields = $form->pivot?->custom_fields;
+        if (is_string($customFields)) {
+            $customFields = json_decode($customFields, true);
+        }
+
+        return is_array($customFields) ? $customFields : ($form->fields ?? []);
+    }
+
+    private function validateFormMetadata(array $metadata): array
+    {
+        validator(['metadata' => $metadata], [
+            'metadata' => ['array'],
+            'metadata.manual' => ['nullable', 'string', 'max:160'],
+            'metadata.form_mode' => ['nullable', Rule::in(['required', 'optional'])],
+            'metadata.category' => ['nullable', 'string', 'max:100'],
+            'metadata.description' => ['nullable', 'string', 'max:2000'],
+            'metadata.area_scope' => ['nullable', 'string', 'max:160'],
+            'metadata.frequency' => ['nullable', 'string', 'max:80'],
+            'metadata.shifts' => ['nullable', 'array', 'max:10'],
+            'metadata.shifts.*' => ['string', 'max:80'],
+            'metadata.version' => ['nullable', 'string', 'max:80'],
+            'metadata.version_status' => ['nullable', Rule::in(['draft', 'approved', 'archived'])],
+            'metadata.valid_from' => ['nullable', 'date_format:Y-m-d'],
+            'metadata.source_outline' => ['nullable', 'array', 'max:200'],
+            'metadata.source_outline.*' => ['string', 'max:500'],
+            'metadata.source_verified' => ['nullable', 'boolean'],
+        ])->validate();
+
+        return $metadata;
+    }
+
+    private function isPublishedForDate(FormNode $form, string $date): bool
+    {
+        $metadata = $form->metadata ?? [];
+        $status = $metadata['version_status'] ?? null;
+        if ($status !== null && $status !== 'approved') {
+            return false;
+        }
+
+        $validFrom = $metadata['valid_from'] ?? null;
+
+        return empty($validFrom) || $validFrom <= $date;
+    }
+
+    private function canAccessBranch(User $user, Branch $branch): bool
+    {
+        return $user->isAdmin() || $user->branches()->whereKey($branch->id)->exists();
+    }
+}

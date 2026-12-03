@@ -1,0 +1,1280 @@
+{
+  "versions": [
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.1",
+      "valid_from": "2018-02-13",
+      "valid_to": "2018-02-15",
+      "validity_source": "13.02.2018 08:10 (Yerel saat) - 15.02.2018 10:10 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.2",
+      "valid_from": "2018-02-15",
+      "valid_to": "2018-02-15",
+      "validity_source": "15.02.2018 10:10 (Yerel saat) - 15.02.2018 14:48 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.3",
+      "valid_from": "2018-02-15",
+      "valid_to": "2018-02-15",
+      "validity_source": "15.02.2018 14:48 (Yerel saat) - 15.02.2018 15:32 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.4",
+      "valid_from": "2018-02-15",
+      "valid_to": "2018-02-19",
+      "validity_source": "15.02.2018 15:32 (Yerel saat) - 19.02.2018 12:11 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.5",
+      "valid_from": "2018-02-19",
+      "valid_to": "2018-02-20",
+      "validity_source": "19.02.2018 12:11 (Yerel saat) - 20.02.2018 10:43 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.6",
+      "valid_from": "2018-02-20",
+      "valid_to": "2018-02-20",
+      "validity_source": "20.02.2018 10:43 (Yerel saat) - 20.02.2018 12:37 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.7",
+      "valid_from": "2018-02-20",
+      "valid_to": "2018-02-20",
+      "validity_source": "20.02.2018 12:37 (Yerel saat) - 20.02.2018 13:17 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.8",
+      "valid_from": "2018-02-20",
+      "valid_to": "2018-02-20",
+      "validity_source": "20.02.2018 13:17 (Yerel saat) - 20.02.2018 13:35 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.9",
+      "valid_from": "2018-02-20",
+      "valid_to": "2018-02-21",
+      "validity_source": "20.02.2018 13:35 (Yerel saat) - 21.02.2018 13:34 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.10",
+      "valid_from": "2018-02-21",
+      "valid_to": "2018-02-21",
+      "validity_source": "21.02.2018 13:34 (Yerel saat) - 21.02.2018 13:39 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.11",
+      "valid_from": "2018-02-21",
+      "valid_to": "2018-02-21",
+      "validity_source": "21.02.2018 13:39 (Yerel saat) - 21.02.2018 14:52 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.12",
+      "valid_from": "2018-02-21",
+      "valid_to": "2018-02-26",
+      "validity_source": "21.02.2018 14:52 (Yerel saat) - 26.02.2018 16:21 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.13",
+      "valid_from": "2018-02-26",
+      "valid_to": "2018-02-26",
+      "validity_source": "26.02.2018 16:21 (Yerel saat) - 26.02.2018 16:33 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.14",
+      "valid_from": "2018-02-26",
+      "valid_to": "2018-02-27",
+      "validity_source": "26.02.2018 16:33 (Yerel saat) - 27.02.2018 09:45 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.15",
+      "valid_from": "2018-02-27",
+      "valid_to": "2018-02-27",
+      "validity_source": "27.02.2018 09:45 (Yerel saat) - 27.02.2018 10:14 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.16",
+      "valid_from": "2018-02-27",
+      "valid_to": "2018-02-27",
+      "validity_source": "27.02.2018 10:14 (Yerel saat) - 27.02.2018 15:24 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.17",
+      "valid_from": "2018-02-27",
+      "valid_to": "2018-03-05",
+      "validity_source": "27.02.2018 15:24 (Yerel saat) - 05.03.2018 12:00 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.18",
+      "valid_from": "2018-03-05",
+      "valid_to": "2018-03-05",
+      "validity_source": "05.03.2018 12:00 (Yerel saat) - 05.03.2018 13:25 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.19",
+      "valid_from": "2018-03-05",
+      "valid_to": "2018-03-05",
+      "validity_source": "05.03.2018 13:25 (Yerel saat) - 05.03.2018 13:37 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.20",
+      "valid_from": "2018-03-05",
+      "valid_to": "2018-03-05",
+      "validity_source": "05.03.2018 13:37 (Yerel saat) - 05.03.2018 14:59 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.21",
+      "valid_from": "2018-03-05",
+      "valid_to": "2018-03-05",
+      "validity_source": "05.03.2018 14:59 (Yerel saat) - 05.03.2018 16:24 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.22",
+      "valid_from": "2018-03-05",
+      "valid_to": "2018-03-05",
+      "validity_source": "05.03.2018 16:24 (Yerel saat) - 05.03.2018 16:30 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.23",
+      "valid_from": "2018-03-05",
+      "valid_to": "2018-03-05",
+      "validity_source": "05.03.2018 16:30 (Yerel saat) - 05.03.2018 16:35 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.24",
+      "valid_from": "2018-03-05",
+      "valid_to": "2018-03-06",
+      "validity_source": "05.03.2018 16:35 (Yerel saat) - 06.03.2018 10:42 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.25",
+      "valid_from": "2018-03-06",
+      "valid_to": "2018-03-06",
+      "validity_source": "06.03.2018 10:42 (Yerel saat) - 06.03.2018 11:39 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.26",
+      "valid_from": "2018-03-06",
+      "valid_to": "2018-03-06",
+      "validity_source": "06.03.2018 11:39 (Yerel saat) - 06.03.2018 11:55 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.27",
+      "valid_from": "2018-03-06",
+      "valid_to": "2018-03-08",
+      "validity_source": "06.03.2018 11:55 (Yerel saat) - 08.03.2018 14:37 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.28",
+      "valid_from": "2018-03-08",
+      "valid_to": "2018-03-08",
+      "validity_source": "08.03.2018 14:37 (Yerel saat) - 08.03.2018 15:14 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.29",
+      "valid_from": "2018-03-08",
+      "valid_to": "2018-03-08",
+      "validity_source": "08.03.2018 15:14 (Yerel saat) - 08.03.2018 16:01 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.30",
+      "valid_from": "2018-03-08",
+      "valid_to": "2018-03-08",
+      "validity_source": "08.03.2018 16:01 (Yerel saat) - 08.03.2018 16:08 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.31",
+      "valid_from": "2018-03-08",
+      "valid_to": "2018-03-16",
+      "validity_source": "08.03.2018 16:08 (Yerel saat) - 16.03.2018 14:44 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.32",
+      "valid_from": "2018-03-16",
+      "valid_to": "2018-03-16",
+      "validity_source": "16.03.2018 14:44 (Yerel saat) - 16.03.2018 14:56 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.33",
+      "valid_from": "2018-03-16",
+      "valid_to": "2018-03-16",
+      "validity_source": "16.03.2018 14:56 (Yerel saat) - 16.03.2018 15:00 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.34",
+      "valid_from": "2018-03-16",
+      "valid_to": "2018-03-16",
+      "validity_source": "16.03.2018 15:00 (Yerel saat) - 16.03.2018 16:23 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.35",
+      "valid_from": "2018-03-16",
+      "valid_to": "2018-03-16",
+      "validity_source": "16.03.2018 16:23 (Yerel saat) - 16.03.2018 16:43 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.36",
+      "valid_from": "2018-03-16",
+      "valid_to": "2018-03-16",
+      "validity_source": "16.03.2018 16:43 (Yerel saat) - 16.03.2018 16:56 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.37",
+      "valid_from": "2018-03-16",
+      "valid_to": "2018-03-19",
+      "validity_source": "16.03.2018 16:56 (Yerel saat) - 19.03.2018 08:39 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.38",
+      "valid_from": "2018-03-19",
+      "valid_to": "2018-03-20",
+      "validity_source": "19.03.2018 08:39 (Yerel saat) - 20.03.2018 10:03 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.39",
+      "valid_from": "2018-03-20",
+      "valid_to": "2018-03-20",
+      "validity_source": "20.03.2018 10:03 (Yerel saat) - 20.03.2018 13:03 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.40",
+      "valid_from": "2018-03-20",
+      "valid_to": "2018-03-20",
+      "validity_source": "20.03.2018 13:03 (Yerel saat) - 20.03.2018 13:08 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.41",
+      "valid_from": "2018-03-20",
+      "valid_to": "2018-03-22",
+      "validity_source": "20.03.2018 13:08 (Yerel saat) - 22.03.2018 12:25 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.42",
+      "valid_from": "2018-03-22",
+      "valid_to": "2018-03-30",
+      "validity_source": "22.03.2018 12:25 (Yerel saat) - 30.03.2018 10:55 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.43",
+      "valid_from": "2018-03-30",
+      "valid_to": "2018-03-30",
+      "validity_source": "30.03.2018 10:55 (Yerel saat) - 30.03.2018 15:13 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.44",
+      "valid_from": "2018-03-30",
+      "valid_to": "2018-04-09",
+      "validity_source": "30.03.2018 15:13 (Yerel saat) - 09.04.2018 16:57 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.45",
+      "valid_from": "2018-04-09",
+      "valid_to": "2018-04-09",
+      "validity_source": "09.04.2018 16:57 (Yerel saat) - 09.04.2018 17:12 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.46",
+      "valid_from": "2018-04-09",
+      "valid_to": "2018-04-09",
+      "validity_source": "09.04.2018 17:12 (Yerel saat) - 09.04.2018 17:14 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.47",
+      "valid_from": "2018-04-09",
+      "valid_to": "2018-04-09",
+      "validity_source": "09.04.2018 17:14 (Yerel saat) - 09.04.2018 17:18 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.48",
+      "valid_from": "2018-04-09",
+      "valid_to": "2018-04-10",
+      "validity_source": "09.04.2018 17:18 (Yerel saat) - 10.04.2018 09:48 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.49",
+      "valid_from": "2018-04-10",
+      "valid_to": "2018-04-10",
+      "validity_source": "10.04.2018 09:48 (Yerel saat) - 10.04.2018 09:57 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.50",
+      "valid_from": "2018-04-10",
+      "valid_to": "2018-04-18",
+      "validity_source": "10.04.2018 09:57 (Yerel saat) - 18.04.2018 09:18 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.51",
+      "valid_from": "2018-04-18",
+      "valid_to": "2018-04-18",
+      "validity_source": "18.04.2018 09:18 (Yerel saat) - 18.04.2018 09:26 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.52",
+      "valid_from": "2018-04-18",
+      "valid_to": "2018-04-18",
+      "validity_source": "18.04.2018 09:26 (Yerel saat) - 18.04.2018 09:30 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.53",
+      "valid_from": "2018-04-18",
+      "valid_to": "2018-04-19",
+      "validity_source": "18.04.2018 09:30 (Yerel saat) - 19.04.2018 15:37 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.54",
+      "valid_from": "2018-04-19",
+      "valid_to": "2018-04-19",
+      "validity_source": "19.04.2018 15:37 (Yerel saat) - 19.04.2018 16:19 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.55",
+      "valid_from": "2018-04-19",
+      "valid_to": "2018-04-19",
+      "validity_source": "19.04.2018 16:19 (Yerel saat) - 19.04.2018 16:32 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.56",
+      "valid_from": "2018-04-19",
+      "valid_to": "2018-04-20",
+      "validity_source": "19.04.2018 16:32 (Yerel saat) - 20.04.2018 14:01 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.57",
+      "valid_from": "2018-04-20",
+      "valid_to": "2018-04-22",
+      "validity_source": "20.04.2018 14:01 (Yerel saat) - 22.04.2018 18:34 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.58",
+      "valid_from": "2018-04-22",
+      "valid_to": "2018-06-29",
+      "validity_source": "22.04.2018 18:34 (Yerel saat) - 29.06.2018 09:09 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.59",
+      "valid_from": "2018-06-29",
+      "valid_to": "2018-12-15",
+      "validity_source": "29.06.2018 09:09 (Yerel saat) - 15.12.2018 00:00 (Yerel saat)"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.60",
+      "valid_from": "2018-12-15",
+      "valid_to": "2018-12-26",
+      "validity_source": "15.12.2018 - 26.12.2018"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.61",
+      "valid_from": "2018-12-27",
+      "valid_to": "2019-01-10",
+      "validity_source": "27.12.2018 - 10.01.2019"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.63",
+      "valid_from": "2019-01-11",
+      "valid_to": "2019-02-11",
+      "validity_source": "11.01.2019 - 11.02.2019"
+    },
+    {
+      "manual": "HUQQA ENG QUALITY MANUEL",
+      "version": "S3 v.2",
+      "valid_from": "2019-02-08",
+      "valid_to": "2019-09-27",
+      "validity_source": "08.02.2019 - 27.09.2019"
+    },
+    {
+      "manual": "HUQQA ENG QUALITY MANUEL",
+      "version": "S3 v.3",
+      "valid_from": "2019-09-28",
+      "valid_to": "2019-11-15",
+      "validity_source": "28.09.2019 - 15.11.2019"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.64",
+      "valid_from": "2019-02-12",
+      "valid_to": "2019-05-20",
+      "validity_source": "12.02.2019 - 20.05.2019"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.65",
+      "valid_from": "2019-05-21",
+      "valid_to": "2019-06-10",
+      "validity_source": "21.05.2019 - 10.06.2019"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.66",
+      "valid_from": "2019-06-11",
+      "valid_to": "2019-10-18",
+      "validity_source": "11.06.2019 - 18.10.2019"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.67",
+      "valid_from": "2019-10-19",
+      "valid_to": "2019-10-23",
+      "validity_source": "19.10.2019 - 23.10.2019"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.70",
+      "valid_from": "2019-10-24",
+      "valid_to": "2019-12-03",
+      "validity_source": "24.10.2019 - 03.12.2019"
+    },
+    {
+      "manual": "HUQQA ENG QUALITY MANUEL",
+      "version": "S3 v.5",
+      "valid_from": "2019-11-16",
+      "valid_to": "2019-12-12",
+      "validity_source": "16.11.2019 - 12.12.2019"
+    },
+    {
+      "manual": "HUQQA DEMO",
+      "version": "S1 v.71",
+      "valid_from": "2019-12-04",
+      "valid_to": "2019-12-12",
+      "validity_source": "04.12.2019 - 12.12.2019"
+    },
+    {
+      "manual": "HUQQA ENG QUALITY MANUEL",
+      "version": "S3 v.7",
+      "valid_from": "2019-12-13",
+      "valid_to": "2019-12-17",
+      "validity_source": "13.12.2019 - 17.12.2019"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.72",
+      "valid_from": "2019-12-13",
+      "valid_to": "2019-12-22",
+      "validity_source": "13.12.2019 - 22.12.2019"
+    },
+    {
+      "manual": "HUQQA ENG QUALITY MANUEL",
+      "version": "S3 v.9",
+      "valid_from": "2019-12-18",
+      "valid_to": "2019-12-18",
+      "validity_source": "18.12.2019 - 18.12.2019"
+    },
+    {
+      "manual": "HUQQA ENG QUALITY MANUEL",
+      "version": "S3 v.11",
+      "valid_from": "2019-12-19",
+      "valid_to": "2019-12-20",
+      "validity_source": "19.12.2019 - 20.12.2019"
+    },
+    {
+      "manual": "HUQQA ENG QUALITY MANUEL",
+      "version": "S3 v.12",
+      "valid_from": "2019-12-21",
+      "valid_to": "2019-12-21",
+      "validity_source": "21.12.2019 - 21.12.2019"
+    },
+    {
+      "manual": "HUQQA ENG QUALITY MANUEL",
+      "version": "S3 v.13",
+      "valid_from": "2019-12-22",
+      "valid_to": "2019-12-22",
+      "validity_source": "22.12.2019 - 22.12.2019"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.73",
+      "valid_from": "2019-12-23",
+      "valid_to": "2019-12-25",
+      "validity_source": "23.12.2019 - 25.12.2019"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.74",
+      "valid_from": "2019-12-26",
+      "valid_to": "2019-12-27",
+      "validity_source": "26.12.2019 - 27.12.2019"
+    },
+    {
+      "manual": "HUQQA ENG QUALITY MANUEL",
+      "version": "S3 v.15",
+      "valid_from": "2019-12-23",
+      "valid_to": "2019-12-23",
+      "validity_source": "23.12.2019 - 23.12.2019"
+    },
+    {
+      "manual": "HUQQA ENG QUALITY MANUEL",
+      "version": "S3 v.17",
+      "valid_from": "2019-12-24",
+      "valid_to": "2019-12-27",
+      "validity_source": "24.12.2019 - 27.12.2019"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.75",
+      "valid_from": "2019-12-28",
+      "valid_to": "2019-12-31",
+      "validity_source": "28.12.2019 - 31.12.2019"
+    },
+    {
+      "manual": "HUQQA ENG QUALITY MANUEL",
+      "version": "S3 v.18",
+      "valid_from": "2019-12-28",
+      "valid_to": "2020-01-29",
+      "validity_source": "28.12.2019 - 29.01.2020"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.76",
+      "valid_from": "2020-01-01",
+      "valid_to": "2020-01-07",
+      "validity_source": "01.01.2020 - 07.01.2020"
+    },
+    {
+      "manual": "HUQQA ENG QUALITY MANUEL",
+      "version": "S3 v.19",
+      "valid_from": "2020-01-30",
+      "valid_to": "2020-07-16",
+      "validity_source": "30.01.2020 - 16.07.2020"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.77",
+      "valid_from": "2020-01-08",
+      "valid_to": "2020-01-28",
+      "validity_source": "08.01.2020 - 28.01.2020"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.78",
+      "valid_from": "2020-01-29",
+      "valid_to": "2020-01-29",
+      "validity_source": "29.01.2020 - 29.01.2020"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.79",
+      "valid_from": "2020-01-30",
+      "valid_to": "2020-02-17",
+      "validity_source": "30.01.2020 - 17.02.2020"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.80",
+      "valid_from": "2020-02-18",
+      "valid_to": "2020-02-18",
+      "validity_source": "18.02.2020 - 18.02.2020"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.81",
+      "valid_from": "2020-02-19",
+      "valid_to": "2020-09-14",
+      "validity_source": "19.02.2020 - 14.09.2020"
+    },
+    {
+      "manual": "HUQQA ENG QUALITY MANUEL",
+      "version": "S3 v.20",
+      "valid_from": "2020-07-17",
+      "valid_to": "2020-08-20",
+      "validity_source": "17.07.2020 - 20.08.2020"
+    },
+    {
+      "manual": "HUQQA ENG QUALITY MANUEL",
+      "version": "S3 v.21",
+      "valid_from": "2020-08-21",
+      "valid_to": "2020-10-05",
+      "validity_source": "21.08.2020 - 05.10.2020"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.83",
+      "valid_from": "2020-09-15",
+      "valid_to": "2020-09-28",
+      "validity_source": "15.09.2020 - 28.09.2020"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.84",
+      "valid_from": "2020-09-29",
+      "valid_to": "2020-10-02",
+      "validity_source": "29.09.2020 - 02.10.2020"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.85",
+      "valid_from": "2020-10-03",
+      "valid_to": "2020-10-05",
+      "validity_source": "03.10.2020 - 05.10.2020"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.86",
+      "valid_from": "2020-10-06",
+      "valid_to": "2020-10-07",
+      "validity_source": "06.10.2020 - 07.10.2020"
+    },
+    {
+      "manual": "HUQQA ENG QUALITY MANUEL",
+      "version": "S3 v.22",
+      "valid_from": "2020-10-06",
+      "valid_to": "2020-10-06",
+      "validity_source": "06.10.2020 - 06.10.2020"
+    },
+    {
+      "manual": "HUQQA ENG QUALITY MANUEL",
+      "version": "S3 v.23",
+      "valid_from": "2020-10-07",
+      "valid_to": "2020-10-26",
+      "validity_source": "07.10.2020 - 26.10.2020"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.87",
+      "valid_from": "2020-10-08",
+      "valid_to": "2020-10-15",
+      "validity_source": "08.10.2020 - 15.10.2020"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.88",
+      "valid_from": "2020-10-16",
+      "valid_to": "2020-10-26",
+      "validity_source": "16.10.2020 - 26.10.2020"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.89",
+      "valid_from": "2020-10-27",
+      "valid_to": "2020-12-21",
+      "validity_source": "27.10.2020 - 21.12.2020"
+    },
+    {
+      "manual": "HUQQA ENG QUALITY MANUEL",
+      "version": "S3 v.24",
+      "valid_from": "2020-10-27",
+      "valid_to": "2021-01-23",
+      "validity_source": "27.10.2020 - 23.01.2021"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.90",
+      "valid_from": "2020-12-22",
+      "valid_to": "2020-12-22",
+      "validity_source": "22.12.2020 - 22.12.2020"
+    },
+    {
+      "manual": "HUQQA ENG QUALITY MANUEL",
+      "version": "S3 v.25",
+      "valid_from": "2021-01-24",
+      "valid_to": "2023-06-15",
+      "validity_source": "24.01.2021 - 15.06.2023"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.92",
+      "valid_from": "2021-06-03",
+      "valid_to": "2022-03-15",
+      "validity_source": "03.06.2021 - 15.03.2022"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.93",
+      "valid_from": "2022-03-16",
+      "valid_to": "2022-10-06",
+      "validity_source": "16.03.2022 - 06.10.2022"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.94",
+      "valid_from": "2022-10-07",
+      "valid_to": "2023-08-15",
+      "validity_source": "07.10.2022 - 15.08.2023"
+    },
+    {
+      "manual": "HUQQA ENG QUALITY MANUEL",
+      "version": "S3 v.26",
+      "valid_from": "2023-06-16",
+      "valid_to": "2023-08-15",
+      "validity_source": "16.06.2023 - 15.08.2023"
+    },
+    {
+      "manual": "HUQQA ENG QUALITY MANUEL",
+      "version": "S3 v.28",
+      "valid_from": "2023-08-16",
+      "valid_to": "2023-10-02",
+      "validity_source": "16.08.2023 - 02.10.2023"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.96",
+      "valid_from": "2023-08-16",
+      "valid_to": "2023-09-13",
+      "validity_source": "16.08.2023 - 13.09.2023"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.97",
+      "valid_from": "2023-09-14",
+      "valid_to": "2023-09-21",
+      "validity_source": "14.09.2023 - 21.09.2023"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.99",
+      "valid_from": "2023-09-22",
+      "valid_to": "2023-10-13",
+      "validity_source": "22.09.2023 - 13.10.2023"
+    },
+    {
+      "manual": "HUQQA ENG QUALITY MANUEL",
+      "version": "S3 v.29",
+      "valid_from": "2023-10-03",
+      "valid_to": "2023-10-13",
+      "validity_source": "03.10.2023 - 13.10.2023"
+    },
+    {
+      "manual": "HUQQA ENG QUALITY MANUEL",
+      "version": "S3 v.30",
+      "valid_from": "2023-10-14",
+      "valid_to": "2024-07-08",
+      "validity_source": "14.10.2023 - 08.07.2024"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.101",
+      "valid_from": "2023-10-14",
+      "valid_to": "2023-10-16",
+      "validity_source": "14.10.2023 - 16.10.2023"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.102",
+      "valid_from": "2023-10-17",
+      "valid_to": "2023-11-09",
+      "validity_source": "17.10.2023 - 09.11.2023"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.103",
+      "valid_from": "2023-11-10",
+      "valid_to": "2023-11-22",
+      "validity_source": "10.11.2023 - 22.11.2023"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI (kopyalandı)",
+      "version": "S7 v.1",
+      "valid_from": "2023-11-15",
+      "valid_to": "2023-11-20",
+      "validity_source": "15.11.2023 - 20.11.2023"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI (kopyalandı)",
+      "version": "S7 v.2",
+      "valid_from": "2023-11-21",
+      "valid_to": "2023-11-22",
+      "validity_source": "21.11.2023 - 22.11.2023"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI (kopyalandı)",
+      "version": "S7 v.3",
+      "valid_from": "2023-11-23",
+      "valid_to": "2023-11-23",
+      "validity_source": "23.11.2023 - 23.11.2023"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.104",
+      "valid_from": "2023-11-23",
+      "valid_to": "2023-11-29",
+      "validity_source": "23.11.2023 - 29.11.2023"
+    },
+    {
+      "manual": "HUQQA TÜRKÇE EL KİTABI",
+      "version": "S1 v.105",
+      "valid_from": "2023-11-30",
+      "valid_to": "2024-01-09",
+      "validity_source": "30.11.2023 - 09.01.2024"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.106",
+      "valid_from": "2024-01-10",
+      "valid_to": "2024-01-12",
+      "validity_source": "10.01.2024 - 12.01.2024"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.107",
+      "valid_from": "2024-01-13",
+      "valid_to": "2024-01-16",
+      "validity_source": "13.01.2024 - 16.01.2024"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.108",
+      "valid_from": "2024-01-17",
+      "valid_to": "2024-01-19",
+      "validity_source": "17.01.2024 - 19.01.2024"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.109",
+      "valid_from": "2024-01-20",
+      "valid_to": "2024-01-25",
+      "validity_source": "20.01.2024 - 25.01.2024"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.110",
+      "valid_from": "2024-01-26",
+      "valid_to": "2024-02-02",
+      "validity_source": "26.01.2024 - 02.02.2024"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.111",
+      "valid_from": "2024-02-03",
+      "valid_to": "2024-02-26",
+      "validity_source": "03.02.2024 - 26.02.2024"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.112",
+      "valid_from": "2024-02-27",
+      "valid_to": "2024-02-28",
+      "validity_source": "27.02.2024 - 28.02.2024"
+    },
+    {
+      "manual": "HUQQA ENG QUALITY MANUEL",
+      "version": "S3 v.31",
+      "valid_from": "2024-07-09",
+      "valid_to": "2024-07-21",
+      "validity_source": "09.07.2024 - 21.07.2024"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.113",
+      "valid_from": "2024-02-29",
+      "valid_to": "2024-03-01",
+      "validity_source": "29.02.2024 - 01.03.2024"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.115",
+      "valid_from": "2024-03-02",
+      "valid_to": "2024-03-21",
+      "validity_source": "02.03.2024 - 21.03.2024"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.116",
+      "valid_from": "2024-03-22",
+      "valid_to": "2024-08-23",
+      "validity_source": "22.03.2024 - 23.08.2024"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.117",
+      "valid_from": "2024-08-24",
+      "valid_to": "2024-10-24",
+      "validity_source": "24.08.2024 - 24.10.2024"
+    },
+    {
+      "manual": "HUQQA ENG QUALITY MANUEL",
+      "version": "S3 v.32",
+      "valid_from": "2024-07-22",
+      "valid_to": "2026-06-03",
+      "validity_source": "22.07.2024 - 03.06.2026"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.118",
+      "valid_from": "2024-10-25",
+      "valid_to": "2024-10-27",
+      "validity_source": "25.10.2024 - 27.10.2024"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.119",
+      "valid_from": "2024-10-28",
+      "valid_to": "2024-10-31",
+      "validity_source": "28.10.2024 - 31.10.2024"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.121",
+      "valid_from": "2024-11-01",
+      "valid_to": "2025-01-23",
+      "validity_source": "01.11.2024 - 23.01.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.122",
+      "valid_from": "2025-01-24",
+      "valid_to": "2025-01-26",
+      "validity_source": "24.01.2025 - 26.01.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.123",
+      "valid_from": "2025-01-27",
+      "valid_to": "2025-01-27",
+      "validity_source": "27.01.2025 - 27.01.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.124",
+      "valid_from": "2025-01-28",
+      "valid_to": "2025-01-29",
+      "validity_source": "28.01.2025 - 29.01.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.125",
+      "valid_from": "2025-01-30",
+      "valid_to": "2025-02-02",
+      "validity_source": "30.01.2025 - 02.02.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.126",
+      "valid_from": "2025-02-03",
+      "valid_to": "2025-02-05",
+      "validity_source": "03.02.2025 - 05.02.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.128",
+      "valid_from": "2025-02-06",
+      "valid_to": "2025-02-06",
+      "validity_source": "06.02.2025 - 06.02.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.130",
+      "valid_from": "2025-02-07",
+      "valid_to": "2025-02-08",
+      "validity_source": "07.02.2025 - 08.02.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.134",
+      "valid_from": "2025-02-09",
+      "valid_to": "2025-02-09",
+      "validity_source": "09.02.2025 - 09.02.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.137",
+      "valid_from": "2025-02-10",
+      "valid_to": "2025-02-24",
+      "validity_source": "10.02.2025 - 24.02.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.138",
+      "valid_from": "2025-02-25",
+      "valid_to": "2025-02-27",
+      "validity_source": "25.02.2025 - 27.02.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.139",
+      "valid_from": "2025-02-28",
+      "valid_to": "2025-03-05",
+      "validity_source": "28.02.2025 - 05.03.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.140",
+      "valid_from": "2025-03-06",
+      "valid_to": "2025-03-06",
+      "validity_source": "06.03.2025 - 06.03.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.141",
+      "valid_from": "2025-03-07",
+      "valid_to": "2025-03-18",
+      "validity_source": "07.03.2025 - 18.03.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.142",
+      "valid_from": "2025-03-19",
+      "valid_to": "2025-03-20",
+      "validity_source": "19.03.2025 - 20.03.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.143",
+      "valid_from": "2025-03-21",
+      "valid_to": "2025-04-14",
+      "validity_source": "21.03.2025 - 14.04.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.144",
+      "valid_from": "2025-04-15",
+      "valid_to": "2025-05-15",
+      "validity_source": "15.04.2025 - 15.05.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.146",
+      "valid_from": "2025-05-16",
+      "valid_to": "2025-05-21",
+      "validity_source": "16.05.2025 - 21.05.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.147",
+      "valid_from": "2025-05-22",
+      "valid_to": "2025-06-05",
+      "validity_source": "22.05.2025 - 05.06.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.148",
+      "valid_from": "2025-06-06",
+      "valid_to": "2025-06-20",
+      "validity_source": "06.06.2025 - 20.06.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.149",
+      "valid_from": "2025-06-21",
+      "valid_to": "2025-06-22",
+      "validity_source": "21.06.2025 - 22.06.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.150",
+      "valid_from": "2025-06-23",
+      "valid_to": "2025-06-29",
+      "validity_source": "23.06.2025 - 29.06.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.151",
+      "valid_from": "2025-06-30",
+      "valid_to": "2025-07-12",
+      "validity_source": "30.06.2025 - 12.07.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.152",
+      "valid_from": "2025-07-13",
+      "valid_to": "2025-07-19",
+      "validity_source": "13.07.2025 - 19.07.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.153",
+      "valid_from": "2025-07-20",
+      "valid_to": "2025-07-25",
+      "validity_source": "20.07.2025 - 25.07.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.154",
+      "valid_from": "2025-07-26",
+      "valid_to": "2025-07-31",
+      "validity_source": "26.07.2025 - 31.07.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.155",
+      "valid_from": "2025-08-01",
+      "valid_to": "2025-08-16",
+      "validity_source": "01.08.2025 - 16.08.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.156",
+      "valid_from": "2025-08-17",
+      "valid_to": "2025-08-30",
+      "validity_source": "17.08.2025 - 30.08.2025"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.157",
+      "valid_from": "2025-08-31",
+      "valid_to": "2026-02-12",
+      "validity_source": "31.08.2025 - 12.02.2026"
+    },
+    {
+      "manual": "Huqqa Merkez Mutfak Kalite Formları",
+      "version": "S9 v.1",
+      "valid_from": "2025-12-28",
+      "valid_to": "2026-02-04",
+      "validity_source": "28.12.2025 - 04.02.2026"
+    },
+    {
+      "manual": "MERKEZ MUTFAK",
+      "version": "S10 v.1",
+      "valid_from": "2026-01-02",
+      "valid_to": "2026-01-22",
+      "validity_source": "02.01.2026 - 22.01.2026"
+    },
+    {
+      "manual": "ATASAY GENEL MERKEZ MUTFAK",
+      "version": "S11 v.1",
+      "valid_from": "2026-01-02",
+      "valid_to": "2026-01-16",
+      "validity_source": "02.01.2026 - 16.01.2026"
+    },
+    {
+      "manual": "ATASAY GENEL MERKEZ MUTFAK",
+      "version": "S11 v.2",
+      "valid_from": "2026-01-17",
+      "valid_to": "2026-02-04",
+      "validity_source": "17.01.2026 - 04.02.2026"
+    },
+    {
+      "manual": "Huqqa Merkez Mutfak Kalite Formları",
+      "version": "S9 v.2",
+      "valid_from": "2026-02-05",
+      "valid_to": "2026-02-06",
+      "validity_source": "05.02.2026 - 06.02.2026"
+    },
+    {
+      "manual": "ATASAY GENEL MERKEZ MUTFAK",
+      "version": "S11 v.3",
+      "valid_from": "2026-02-05",
+      "valid_to": "2026-02-05",
+      "validity_source": "05.02.2026 - 05.02.2026"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.158",
+      "valid_from": "2026-02-13",
+      "valid_to": "2026-02-16",
+      "validity_source": "13.02.2026 - 16.02.2026"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.159",
+      "valid_from": "2026-02-17",
+      "valid_to": "2026-02-17",
+      "validity_source": "17.02.2026 - 17.02.2026"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.160",
+      "valid_from": "2026-02-19",
+      "valid_to": "2026-02-24",
+      "validity_source": "19.02.2026 - 24.02.2026"
+    },
+    {
+      "manual": "HUQQA & THE MARKET TÜRKÇE EL KİTABI",
+      "version": "S1 v.161",
+      "valid_from": "2026-02-25",
+      "valid_to": "2026-02-25",
+      "validity_source": "25.02.2026 - 25.02.2026"
+    },
+    {
+      "manual": "HUQQA ENG QUALITY MANUEL",
+      "version": "S3 v.33",
+      "valid_from": "2026-06-04",
+      "valid_to": "2026-11-04",
+      "validity_source": "04.06.2026 - 04.11.2026"
+    }
+  ],
+  "s1_v160_forms": [
+    "DOLAP SICAKLIKLARI TAKIP FORMU",
+    "DOLAP SICAKLIKLARI TAKIP FORMU KURABİYE",
+    "EMİRGAN RESTORANT AÇILIŞ FORMU",
+    "FR.00.00.000 MAL KABUL FORMU - ET URUNLERI",
+    "GÜNLÜK İŞ TAKİP",
+    "HUQQA HOUSEKEEPING HİJYEN KONTROL FORMU",
+    "HUQQA RESTORANT AÇILIŞ FORMU",
+    "KIZARTMA YAGLARI TAKIP FORMU",
+    "MAL KABUL FORMU - KRİTİK ÜRÜNLER",
+    "MRT GÜNLÜK KONTROL LİSTESİ",
+    "MRT HOUSEKEEPING HİJYEN KONTROL FORMU",
+    "MRT RESTORANT AÇILIŞ FORMU",
+    "MRT RESTORANT KAPANIŞ FORMU",
+    "MUSTERI SIKAYETLERI VE URETIM BILGILERI FORMU",
+    "MUTFAK HIJYENI KONTROL FORMU",
+    "MUTFAK ORTAM",
+    "MUTFAK SEFLERI KONTROL FORMU - ACILIS",
+    "MUTFAK SEFLERI KONTROL FORMU - KAPANIS",
+    "MUTFAK TEKNİK KONTROL LİSTESİ",
+    "NARGİLE DOLAP SICAKLIKLARI TAKIP FORMU MARKET",
+    "NARGİLE TEMİZLİK KONTROL FORMU",
+    "RUNNER AKŞAM İŞ TAKİP FORMU",
+    "RUNNER GECE İŞ TAKİP FORMU",
+    "RUNNER SABAH İŞ TAKİP FORMU",
+    "SAHIT NUMUNE FORMU",
+    "SICAK SERVIS TAKIP FORMU",
+    "SQR HOUSEKEEPING HİJYEN KONTROL FORMU",
+    "SQR RESTORANT AÇILIŞ FORMU",
+    "TEDARIKCI UYGUNSUZLUK BILDIRIM FORMU",
+    "TEKNİK GÜNLÜK KONTROL LİSTESİ - OPERASYON",
+    "TERMOMETRE DOĞRULAMA FORMU",
+    "URUN SICAKLIKLARI TAKIP FORMU",
+    "Yeni kalite kontrolü",
+    "ZİYARETCI TAAHHUT FORMU",
+    "ÇÖZÜNDÜRME FORMU"
+  ]
+}
