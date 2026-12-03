@@ -108,6 +108,25 @@ class TabletBranchFormTest extends TestCase
         $this->get('/api/reports/pdf?date='.now($branch->timezone)->toDateString().'&branch_id='.$branch->id)->assertOk()->assertHeader('content-type', 'application/pdf');
     }
 
+    public function test_select_answers_are_validated_against_options_without_nested_rule_arrays(): void
+    {
+        $user = User::factory()->create(['role' => 'admin']);
+        $branch = Branch::create(['name' => 'Ölçüm yöntemi test şubesi', 'timezone' => 'Europe/Istanbul']);
+        $form = FormNode::create([
+            'type' => 'form',
+            'title' => 'Ürün sıcaklıkları takip formu',
+            'fields' => [['id' => 'method', 'label' => 'Sıcaklık ölçüm şeklini seçiniz', 'type' => 'select', 'options' => ['Daldırmalı', 'Infrared ölçüm (yüzey sıcaklığı)'], 'required' => true]],
+            'metadata' => [],
+            'active' => true,
+        ]);
+        $branch->forms()->attach($form->id);
+        $this->actingAs($user, 'sanctum')
+            ->postJson("/api/tablet/branches/{$branch->id}/forms/{$form->id}/submit", [
+                'answers' => ['method' => 'Infrared ölçüm (yüzey sıcaklığı)'],
+            ])
+            ->assertCreated();
+    }
+
     public function test_assigned_shifts_are_specific_to_each_branch(): void
     {
         $user = User::factory()->create(['role' => 'admin']);

@@ -362,12 +362,12 @@ class TestoController extends Controller
                 $field['type'] === 'checkbox'
                     ? (! empty($field['required']) ? 'present' : 'sometimes')
                     : (! empty($field['required']) ? 'required' : 'nullable'),
-                match ($field['type']) {
-                'number', 'temperature' => ['numeric'],
-                'date' => ['date_format:Y-m-d'],
-                'checkbox' => ['boolean'],
-                'select' => [Rule::in($field['options'] ?? [])],
-                default => ['string', 'max:5000'],
+                ...match ($field['type']) {
+                    'number', 'temperature' => ['numeric'],
+                    'date' => ['date_format:Y-m-d'],
+                    'checkbox' => ['boolean'],
+                    'select' => [Rule::in($field['options'] ?? [])],
+                    default => ['string', 'max:5000'],
                 },
             ];
         }
