@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\Branch;
 use App\Models\DailySubmission;
 use App\Models\FormNode;
+use App\Models\Product;
+use App\Models\MeasurementMethod;
 use App\Models\TrainingDocument;
 use App\Models\User;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -100,6 +102,48 @@ class TestoController extends Controller
         return FormNode::orderBy('parent_id')->orderBy('position')->get();
     }
 
+    public function products()
+    {
+        return Product::orderBy('category')->orderBy('name')->get();
+    }
+
+    public function createProduct(Request $request)
+    {
+        $data = $request->validate(['name' => ['required', 'string', 'max:160', 'unique:products,name'], 'category' => ['nullable', 'string', 'max:120'], 'active' => ['sometimes', 'boolean']]);
+        return Product::create($data)->refresh();
+    }
+
+    public function updateProduct(Request $request, Product $product)
+    {
+        $data = $request->validate(['name' => ['sometimes', 'required', 'string', 'max:160', Rule::unique('products', 'name')->ignore($product->id)], 'category' => ['sometimes', 'nullable', 'string', 'max:120'], 'active' => ['sometimes', 'boolean']]);
+        $product->update($data);
+        return $product->refresh();
+    }
+
+    public function deleteProduct(Product $product)
+    {
+        $product->delete();
+        return response()->noContent();
+    }
+
+    public function measurementMethods()
+    {
+        return MeasurementMethod::orderBy('name')->get();
+    }
+
+    public function createMeasurementMethod(Request $request)
+    {
+        $data = $request->validate(['name' => ['required', 'string', 'max:160', 'unique:measurement_methods,name'], 'active' => ['sometimes', 'boolean']]);
+        return MeasurementMethod::create($data)->refresh();
+    }
+
+    public function updateMeasurementMethod(Request $request, MeasurementMethod $measurementMethod)
+    {
+        $data = $request->validate(['name' => ['sometimes', 'required', 'string', 'max:160', Rule::unique('measurement_methods', 'name')->ignore($measurementMethod->id)], 'active' => ['sometimes', 'boolean']]);
+        $measurementMethod->update($data);
+        return $measurementMethod->refresh();
+    }
+
     public function createNode(Request $request)
     {
         $data = $request->validate([
@@ -134,10 +178,10 @@ class TestoController extends Controller
             });
             return response()->noContent();
         }
-        if (DailySubmission::where('form_node_id', $node->id)->exists()) {
-            return response()->json(['message' => 'Bu formun cevap kayıtları var. Geçmiş raporları korumak için formu pasife alabilirsiniz.'], 409);
-        }
         DB::transaction(function () use ($node) {
+            // Preserve historical submissions while removing the form. Reports
+            // keep their answers and show the deleted form title as a fallback.
+            DailySubmission::where('form_node_id', $node->id)->update(['form_node_id' => null]);
             DB::table('branch_forms')->where('form_node_id', $node->id)->delete();
             $node->delete();
         });
@@ -159,20 +203,11 @@ class TestoController extends Controller
     public function updateNode(Request $request, FormNode $node)
     {
         $data = $request->validate(['title' => ['sometimes', 'required', 'string', 'max:160'], 'parent_id' => ['sometimes', 'nullable', 'exists:form_nodes,id'], 'fields' => ['sometimes', 'array'], 'metadata' => ['sometimes', 'array'], 'active' => ['sometimes', 'boolean']]);
-        if ($node->type === 'form' && ($node->metadata['version_status'] ?? null) === 'approved' && array_intersect(['title', 'fields', 'metadata'], array_keys($data))) {
-            return response()->json(['message' => 'Onaylı form salt okunurdur. Değişiklik için önce taslak sürüm oluşturun.'], 409);
-        }
         if ($node->type === 'form' && ($data['metadata']['version_status'] ?? null) === 'approved' && ($node->metadata['version_status'] ?? null) !== 'approved') {
             $effectiveMetadata = $data['metadata'];
             if (empty($effectiveMetadata['valid_from']) || empty($effectiveMetadata['category']) || empty($effectiveMetadata['frequency']) || empty($node->fields)) {
                 return response()->json(['message' => 'Yayın öncesinde başlangıç tarihi, kategori, sıklık ve en az bir doğrulanmış alan tanımlayın.'], 422);
             }
-        }
-        if ($node->type === 'folder' && array_key_exists('title', $data) && $node->children()->where('type', 'form')->get()->contains(fn (FormNode $child) => ($child->metadata['version_status'] ?? null) === 'approved')) {
-            return response()->json(['message' => 'Onaylı el kitabı sürümünün adı değiştirilemez.'], 409);
-        }
-        if (($node->metadata['version_status'] ?? null) === 'archived' && array_intersect(['title', 'parent_id', 'fields', 'metadata', 'active'], array_keys($data))) {
-            return response()->json(['message' => 'Arşiv sürümü salt okunurdur.'], 409);
         }
         if (array_key_exists('parent_id', $data)) {
             if ($data['parent_id'] && FormNode::whereKey($data['parent_id'])->value('type') !== 'folder') {
@@ -322,8 +357,10 @@ class TestoController extends Controller
         $forms = $branch->forms()->with('parent')->where('type', 'form')->where('form_nodes.active', true)->orderBy('branch_forms.position')->get()
             ->filter(fn (FormNode $form) => $this->isPublishedForDate($form, $today));
         $submitted = DailySubmission::where('branch_id', $branch->id)->whereDate('submission_date', $today)->get(['form_node_id', 'shift'])->groupBy('form_node_id');
+        $products = Product::where('active', true)->orderBy('category')->orderBy('name')->pluck('name')->values()->all();
 
-        return response()->json(['branch' => $branch->only('id', 'name', 'timezone'), 'date' => $today, 'forms' => $forms->map(fn (FormNode $form) => $form->only('id', 'parent_id', 'position') + ['title' => $form->pivot->custom_title ?: $form->title, 'fields' => $this->assignedFields($form), 'metadata' => array_merge($form->metadata ?? [], ['shifts' => $this->assignedShifts($form)]), 'folder' => $form->parent?->title, 'completed' => $submitted->has($form->id), 'completed_shifts' => ($submitted->get($form->id) ?? collect())->pluck('shift')->values()])]);
+        $measurementMethods = MeasurementMethod::where('active', true)->pluck('name', 'id');
+        return response()->json(['branch' => $branch->only('id', 'name', 'timezone'), 'date' => $today, 'forms' => $forms->map(fn (FormNode $form) => $form->only('id', 'parent_id', 'position') + ['title' => $form->pivot->custom_title ?: $form->title, 'fields' => collect($this->assignedFields($form))->map(function ($field) use ($products, $measurementMethods) { if (($field['type'] ?? null) === 'product') $field['options'] = $products; $methods = collect($field['measurement_method_ids'] ?? [])->map(fn ($id) => $measurementMethods[$id] ?? null)->filter()->values()->all(); if ($methods) $field['measurement_methods'] = $methods; return $field; })->values(), 'metadata' => array_merge($form->metadata ?? [], ['shifts' => $this->assignedShifts($form)]), 'folder' => $form->parent?->title, 'completed' => $submitted->has($form->id), 'completed_shifts' => ($submitted->get($form->id) ?? collect())->pluck('shift')->values()])]);
     }
 
     public function submit(Request $request, Branch $branch, FormNode $form)
@@ -334,7 +371,7 @@ class TestoController extends Controller
         abort_unless($form->type === 'form' && $form->active && $this->isPublishedForDate($form, $today), 404);
         $assignment = $branch->forms()->whereKey($form->id)->first();
         abort_unless($assignment !== null, 404);
-        $data = $request->validate(['answers' => ['required', 'array'], 'shift' => ['nullable', 'string', 'max:80'], 'notes' => ['sometimes', 'array'], 'notes.*' => ['nullable', 'string', 'max:2000']]);
+        $data = $request->validate(['answers' => ['required', 'array'], 'shift' => ['nullable', 'string', 'max:80'], 'notes' => ['sometimes', 'array'], 'notes.*' => ['nullable', 'string', 'max:2000'], 'measurement_methods' => ['sometimes', 'array'], 'measurement_methods.*' => ['nullable', 'string', 'max:160']]);
         $shift = $data['shift'] ?? '';
         $allowedShifts = $this->assignedShifts($assignment);
         if ($allowedShifts && ! in_array($shift, $allowedShifts, true)) return response()->json(['message' => 'Bu form için geçerli bir vardiya seçin.'], 422);
@@ -350,6 +387,7 @@ class TestoController extends Controller
         }
 
         $fields = $this->assignedFields($assignment);
+        $measurementMethods = MeasurementMethod::where('active', true)->pluck('name', 'id');
         $rules = [];
         foreach ($fields as $field) {
             if (! isset($field['id'], $field['type'])) {
@@ -367,9 +405,17 @@ class TestoController extends Controller
                     'date' => ['date_format:Y-m-d'],
                     'checkbox' => ['boolean'],
                     'select' => [Rule::in($field['options'] ?? [])],
+                    'product' => [Rule::in(Product::where('active', true)->pluck('name')->all())],
                     default => ['string', 'max:5000'],
                 },
             ];
+            $allowedMeasurementMethods = collect($field['measurement_method_ids'] ?? [])
+                ->filter(fn ($id) => isset($measurementMethods[$id]))
+                ->map(fn ($id) => $measurementMethods[$id])
+                ->values()->all();
+            if ($allowedMeasurementMethods) {
+                $rules['measurement_methods.'.$field['id']] = ['required', Rule::in($allowedMeasurementMethods)];
+            }
         }
         $validated = validator($data, $rules)->validate();
         $visibleIds = collect($fields)->filter(fn ($field) => empty($field['visible_if']['field_id']) || (($data['answers'][$field['visible_if']['field_id']] ?? null) === ($field['visible_if']['equals'] ?? null)))->pluck('id')->all();
@@ -381,7 +427,7 @@ class TestoController extends Controller
                 'user_id' => $request->user()->id,
                 'submission_date' => $today,
                 'shift' => $shift,
-                'answers' => $validated['answers'],
+                'answers' => array_merge($validated['answers'], isset($validated['measurement_methods']) ? ['__measurement_methods' => $validated['measurement_methods']] : []),
                 'notes' => $notes,
                 'submitted_at' => now($branch->timezone),
             ]);
@@ -415,7 +461,7 @@ class TestoController extends Controller
                 $entry = $entries->last();
                 $answers = $entry?->answers ?? [];
                 $notes = $entry?->notes ?? [];
-                $answerRows = collect($this->assignedFields($form))->map(function (array $field) use ($answers, $notes): array {
+        $answerRows = collect($this->assignedFields($form))->map(function (array $field) use ($answers, $notes): array {
                     $id = $field['id'] ?? '';
 
                     return [
@@ -427,12 +473,14 @@ class TestoController extends Controller
                         'alarm_min' => $field['alarm_min'] ?? null,
                         'alarm_max' => $field['alarm_max'] ?? null,
                         'corrective_action' => $field['corrective_action'] ?? null,
+                        'rules' => $field['rules'] ?? [],
                         'value' => array_key_exists($id, $answers) ? $answers[$id] : null,
+                        'measurement_method' => $answers['__measurement_methods'][$id] ?? null,
                         'note' => $notes[$id] ?? null,
                     ];
                 })->values();
 
-                return ['id' => $form->id, 'title' => $form->pivot->custom_title ?: $form->title, 'form_mode' => $form->metadata['form_mode'] ?? 'required', 'shifts' => $this->assignedShifts($form), 'submissions_by_shift' => $entries->mapWithKeys(fn ($record) => [$record->shift ?: 'Belirtilmemiş' => ['user' => $record->user?->name, 'submitted_at' => $record->submitted_at, 'answers' => $record->answers, 'notes' => $record->notes ?? []]]) , 'submission' => $entry ? ['answers' => $answers, 'answer_rows' => $answerRows, 'submitted_at' => $entry->submitted_at, 'shift' => $entry->shift, 'user' => $entry->user?->name] : null];
+                return ['id' => $form->id, 'title' => $form->pivot?->custom_title ?: $form->title, 'form_mode' => $form->metadata['form_mode'] ?? 'required', 'shifts' => $form->pivot ? $this->assignedShifts($form) : ($form->metadata['shifts'] ?? []), 'submissions_by_shift' => $entries->mapWithKeys(fn ($record) => [$record->shift ?: 'Belirtilmemiş' => ['user' => $record->user?->name, 'submitted_at' => $record->submitted_at, 'answers' => $record->answers, 'notes' => $record->notes ?? []]]) , 'submission' => $entry ? ['answers' => $answers, 'answer_rows' => $answerRows, 'submitted_at' => $entry->submitted_at, 'shift' => $entry->shift, 'user' => $entry->user?->name] : null];
             })];
         });
 
@@ -528,7 +576,7 @@ class TestoController extends Controller
 
     private function validateFields(array $fields): array
     {
-        validator(['fields' => $fields], ['fields' => ['array', 'max:80'], 'fields.*.id' => ['required', 'alpha_dash', 'distinct'], 'fields.*.label' => ['required', 'string', 'max:500'], 'fields.*.type' => ['required', Rule::in(['text', 'number', 'temperature', 'date', 'checkbox', 'select'])], 'fields.*.required' => ['boolean'], 'fields.*.visible_if' => ['nullable', 'array'], 'fields.*.visible_if.field_id' => ['required_with:fields.*.visible_if', 'string', 'max:160'], 'fields.*.visible_if.equals' => ['present_with:fields.*.visible_if'], 'fields.*.help_text' => ['nullable', 'string', 'max:2000'], 'fields.*.unit' => ['nullable', 'string', 'max:24'], 'fields.*.options' => ['array', 'max:50'], 'fields.*.options.*' => ['string', 'max:160'], 'fields.*.min_entries' => ['nullable', 'integer', 'min:1', 'max:100'], 'fields.*.corrective_action' => ['nullable', 'string', 'max:1000'], 'fields.*.warning_min' => ['nullable', 'numeric'], 'fields.*.warning_max' => ['nullable', 'numeric'], 'fields.*.alarm_min' => ['nullable', 'numeric'], 'fields.*.alarm_max' => ['nullable', 'numeric']])->validate();
+        validator(['fields' => $fields], ['fields' => ['array', 'max:80'], 'fields.*.id' => ['required', 'alpha_dash', 'distinct'], 'fields.*.label' => ['required', 'string', 'max:500'], 'fields.*.type' => ['required', Rule::in(['text', 'number', 'temperature', 'date', 'checkbox', 'select', 'product'])], 'fields.*.required' => ['boolean'], 'fields.*.visible_if' => ['nullable', 'array'], 'fields.*.visible_if.field_id' => ['required_with:fields.*.visible_if', 'string', 'max:160'], 'fields.*.visible_if.equals' => ['present_with:fields.*.visible_if'], 'fields.*.help_text' => ['nullable', 'string', 'max:2000'], 'fields.*.unit' => ['nullable', 'string', 'max:24'], 'fields.*.options' => ['array', 'max:50'], 'fields.*.options.*' => ['string', 'max:160'], 'fields.*.measurement_method_ids' => ['sometimes', 'array', 'max:20'], 'fields.*.measurement_method_ids.*' => ['integer', 'distinct', 'exists:measurement_methods,id'], 'fields.*.min_entries' => ['nullable', 'integer', 'min:1', 'max:100'], 'fields.*.rules' => ['nullable', 'array', 'max:20'], 'fields.*.rules.*.name' => ['required', 'string', 'max:120'], 'fields.*.rules.*.operator' => ['required', Rule::in(['gt', 'gte', 'lt', 'lte', 'eq', 'neq', 'contains', 'not_contains', 'is_empty', 'not_empty'])], 'fields.*.rules.*.value' => ['nullable'], 'fields.*.rules.*.severity' => ['nullable', Rule::in(['info', 'warning', 'critical'])], 'fields.*.rules.*.action' => ['nullable', 'string', 'max:1000'], 'fields.*.corrective_action' => ['nullable', 'string', 'max:1000'], 'fields.*.warning_min' => ['nullable', 'numeric'], 'fields.*.warning_max' => ['nullable', 'numeric'], 'fields.*.alarm_min' => ['nullable', 'numeric'], 'fields.*.alarm_max' => ['nullable', 'numeric']])->validate();
         foreach ($fields as $field) {
             if (isset($field['warning_min'], $field['warning_max']) && $field['warning_min'] > $field['warning_max']) {
                 throw \Illuminate\Validation\ValidationException::withMessages(['fields' => 'Alt sınır üst sınırdan büyük olamaz.']);

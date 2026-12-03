@@ -33,6 +33,13 @@ Route::middleware('auth:sanctum')->group(function (): void {
         Route::put('/branches/{branch}', [TestoController::class, 'updateBranch']);
         Route::delete('/branches/{branch}', [TestoController::class, 'deleteBranch']);
         Route::get('/forms', [TestoController::class, 'nodes']);
+        Route::get('/products', [TestoController::class, 'products']);
+        Route::post('/products', [TestoController::class, 'createProduct']);
+        Route::put('/products/{product}', [TestoController::class, 'updateProduct']);
+        Route::delete('/products/{product}', [TestoController::class, 'deleteProduct']);
+        Route::get('/measurement-methods', [TestoController::class, 'measurementMethods']);
+        Route::post('/measurement-methods', [TestoController::class, 'createMeasurementMethod']);
+        Route::put('/measurement-methods/{measurementMethod}', [TestoController::class, 'updateMeasurementMethod']);
         Route::post('/forms', [TestoController::class, 'createNode']);
         Route::post('/forms/{node}/copy-folder', [TestoController::class, 'copyFolder']);
         Route::post('/forms/{node}/draft-version', [TestoController::class, 'createDraftVersion']);

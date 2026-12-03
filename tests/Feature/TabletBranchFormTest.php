@@ -108,6 +108,29 @@ class TabletBranchFormTest extends TestCase
         $this->get('/api/reports/pdf?date='.now($branch->timezone)->toDateString().'&branch_id='.$branch->id)->assertOk()->assertHeader('content-type', 'application/pdf');
     }
 
+    public function test_measurement_methods_can_be_attached_to_any_field_and_are_saved_to_reports(): void
+    {
+        $user = User::factory()->create(['role' => 'admin']);
+        $branch = Branch::create(['name' => 'Ölçüm şekli şubesi', 'timezone' => 'Europe/Istanbul']);
+        $method = \App\Models\MeasurementMethod::create(['name' => 'Daldırma yöntemi', 'active' => true]);
+        $field = ['id' => 'package_check', 'label' => 'Ambalaj sağlam mı?', 'type' => 'checkbox', 'required' => true, 'measurement_method_ids' => [$method->id]];
+        $form = FormNode::create(['type' => 'form', 'title' => 'Ambalaj kontrolü', 'fields' => [$field], 'metadata' => [], 'active' => true]);
+        $branch->forms()->attach($form->id);
+        $endpoint = "/api/tablet/branches/{$branch->id}/forms/{$form->id}/submit";
+
+        $this->actingAs($user, 'sanctum')->getJson("/api/tablet/branches/{$branch->id}/forms")
+            ->assertOk()->assertJsonPath('forms.0.fields.0.measurement_methods.0', 'Daldırma yöntemi');
+        $this->postJson($endpoint, ['answers' => ['package_check' => true]])
+            ->assertUnprocessable()->assertJsonValidationErrors('measurement_methods.package_check');
+        $this->postJson($endpoint, ['answers' => ['package_check' => true], 'measurement_methods' => ['package_check' => 'Daldırma yöntemi']])
+            ->assertCreated();
+
+        $date = now($branch->timezone)->toDateString();
+        $this->getJson("/api/reports?date={$date}&branch_id={$branch->id}")
+            ->assertOk()->assertJsonPath('branches.0.forms.0.submission.answer_rows.0.value', true)
+            ->assertJsonPath('branches.0.forms.0.submission.answer_rows.0.measurement_method', 'Daldırma yöntemi');
+    }
+
     public function test_select_answers_are_validated_against_options_without_nested_rule_arrays(): void
     {
         $user = User::factory()->create(['role' => 'admin']);
@@ -312,6 +335,39 @@ class TabletBranchFormTest extends TestCase
             'form_node_id' => $form->id,
             'custom_fields' => '[]',
         ]);
+    }
+
+    public function test_product_catalog_choices_reach_tablet_and_only_active_products_can_be_submitted(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $branch = Branch::create(['name' => 'Ürün şubesi', 'timezone' => 'Europe/Istanbul']);
+        $field = ['id' => 'item', 'label' => 'Ürün seçin', 'type' => 'product', 'required' => true];
+        $form = FormNode::create(['type' => 'form', 'title' => 'Mal kabul', 'fields' => [$field], 'metadata' => [], 'active' => true]);
+        $branch->forms()->attach($form->id);
+
+        $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/admin/products', ['name' => 'Taze somon', 'category' => 'Balık'])
+            ->assertCreated()
+            ->assertJsonPath('active', true);
+
+        $product = collect($this->getJson('/api/admin/products')->assertOk()->json())->firstWhere('name', 'Taze somon');
+        $this->assertNotNull($product);
+        $tabletOptions = $this->getJson("/api/tablet/branches/{$branch->id}/forms")
+            ->assertOk()
+            ->assertJsonPath('forms.0.fields.0.type', 'product')
+            ->json('forms.0.fields.0.options');
+        $this->assertContains('Taze somon', $tabletOptions);
+
+        $endpoint = "/api/tablet/branches/{$branch->id}/forms/{$form->id}/submit";
+        $this->postJson($endpoint, ['answers' => ['item' => 'Başka ürün']])->assertUnprocessable();
+        $this->postJson($endpoint, ['answers' => ['item' => $product['name']]])->assertCreated();
+
+        $this->putJson("/api/admin/products/{$product['id']}", ['active' => false])->assertOk();
+        $tabletOptions = $this->getJson("/api/tablet/branches/{$branch->id}/forms")
+            ->assertOk()
+            ->json('forms.0.fields.0.options');
+        $this->assertNotContains('Taze somon', $tabletOptions);
+        $this->postJson($endpoint, ['answers' => ['item' => $product['name']]])->assertUnprocessable();
     }
 
     /** @return array{User, Branch, FormNode, array<int, array<string, mixed>>} */

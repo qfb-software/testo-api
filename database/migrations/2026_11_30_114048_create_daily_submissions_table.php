@@ -14,7 +14,7 @@ return new class extends Migration
         Schema::create('daily_submissions', function (Blueprint $table) {
             $table->id();
             $table->foreignId('branch_id')->constrained()->cascadeOnDelete();
-            $table->foreignId('form_node_id')->constrained()->cascadeOnDelete();
+            $table->foreignId('form_node_id')->nullable()->constrained()->nullOnDelete();
             $table->foreignId('user_id')->constrained()->restrictOnDelete();
             $table->date('submission_date');
             $table->json('answers');
