@@ -180,6 +180,48 @@ class TabletBranchFormTest extends TestCase
         $this->postJson("/api/tablet/branches/{$branch->id}/forms/{$form->id}/submit", ['answers' => ['issue' => false]])->assertCreated();
     }
 
+    public function test_conditional_question_stays_hidden_when_its_source_is_hidden(): void
+    {
+        $user = User::factory()->create(['role' => 'admin']);
+        $branch = Branch::create(['name' => 'İç içe koşul testi', 'timezone' => 'Europe/Istanbul']);
+        $form = FormNode::create(['type' => 'form', 'title' => 'İç içe koşul', 'fields' => [
+            ['id' => 'issue', 'label' => 'Sorun var mı?', 'type' => 'checkbox', 'required' => true],
+            ['id' => 'kind', 'label' => 'Sorun türü', 'type' => 'select', 'options' => ['A', 'B'], 'required' => true, 'visible_if' => ['field_id' => 'issue', 'equals' => true]],
+            ['id' => 'details', 'label' => 'Ayrıntı', 'type' => 'text', 'required' => true, 'visible_if' => ['field_id' => 'kind', 'equals' => 'A']],
+        ], 'metadata' => [], 'active' => true]);
+        $branch->forms()->attach($form->id);
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson("/api/tablet/branches/{$branch->id}/forms/{$form->id}/submit", [
+                'answers' => ['issue' => false, 'kind' => 'A'],
+                'notes' => ['details' => 'Gizli sorudan kalan eski not'],
+            ])
+            ->assertCreated();
+
+        $this->assertDatabaseHas('daily_submissions', [
+            'form_node_id' => $form->id,
+            'notes' => json_encode([]),
+        ]);
+    }
+
+    public function test_conditional_temperature_question_appears_after_any_product_is_selected(): void
+    {
+        $user = User::factory()->create(['role' => 'admin']);
+        $branch = Branch::create(['name' => 'Sıcak servis koşul testi', 'timezone' => 'Europe/Istanbul']);
+        $product = \App\Models\Product::create(['name' => 'Somon', 'category' => 'Balık', 'active' => true]);
+        $form = FormNode::create(['type' => 'form', 'title' => 'Sıcak servis', 'fields' => [
+            ['id' => 'product', 'label' => 'Ölçüm yapılacak ürün', 'type' => 'product', 'required' => true],
+            ['id' => 'temperature', 'label' => 'Ölçümü yapınız', 'type' => 'temperature', 'required' => true, 'visible_if' => ['field_id' => 'product', 'equals' => null]],
+        ], 'metadata' => [], 'active' => true]);
+        $branch->forms()->attach($form->id);
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson("/api/tablet/branches/{$branch->id}/forms/{$form->id}/submit", [
+                'answers' => ['product' => $product->name, 'temperature' => 63],
+            ])
+            ->assertCreated();
+    }
+
     public function test_question_notes_are_saved_and_returned_in_reports(): void
     {
         $user = User::factory()->create(['role' => 'admin']);

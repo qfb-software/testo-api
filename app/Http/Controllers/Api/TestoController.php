@@ -393,7 +393,7 @@ class TestoController extends Controller
             if (! isset($field['id'], $field['type'])) {
                 continue;
             }
-            if (! empty($field['visible_if']['field_id']) && (($data['answers'][$field['visible_if']['field_id']] ?? null) !== ($field['visible_if']['equals'] ?? null))) {
+            if (! $this->fieldIsVisible($field, $fields, $data['answers'] ?? [])) {
                 continue;
             }
             $rules['answers.'.$field['id']] = [
@@ -418,7 +418,7 @@ class TestoController extends Controller
             }
         }
         $validated = validator($data, $rules)->validate();
-        $visibleIds = collect($fields)->filter(fn ($field) => empty($field['visible_if']['field_id']) || (($data['answers'][$field['visible_if']['field_id']] ?? null) === ($field['visible_if']['equals'] ?? null)))->pluck('id')->all();
+        $visibleIds = collect($fields)->filter(fn ($field) => $this->fieldIsVisible($field, $fields, $data['answers'] ?? []))->pluck('id')->all();
         $notes = array_filter(array_intersect_key($data['notes'] ?? [], array_flip($visibleIds)), fn ($value) => is_string($value) && trim($value) !== '');
         try {
             $submission = DailySubmission::create([
@@ -587,6 +587,32 @@ class TestoController extends Controller
         }
 
         return $fields;
+    }
+
+    /** Conditional fields stay hidden when their own source question is hidden. */
+    private function fieldIsVisible(array $field, array $fields, array $answers, array $visiting = []): bool
+    {
+        $condition = $field['visible_if'] ?? null;
+        if (! is_array($condition) || empty($condition['field_id'])) {
+            return true;
+        }
+
+        $sourceId = (string) $condition['field_id'];
+        $fieldId = (string) ($field['id'] ?? '');
+        if ($fieldId === '' || in_array($fieldId, $visiting, true) || ! array_key_exists($sourceId, $answers)) {
+            return false;
+        }
+        $source = collect($fields)->first(fn ($candidate) => (string) ($candidate['id'] ?? '') === $sourceId);
+        if (! is_array($source)) {
+            return false;
+        }
+
+        $sourceAnswer = $answers[$sourceId];
+        $matches = ($source['type'] ?? null) === 'product' && ($condition['equals'] ?? null) === null
+            ? $sourceAnswer !== null && trim((string) $sourceAnswer) !== ''
+            : $sourceAnswer === ($condition['equals'] ?? null);
+
+        return $this->fieldIsVisible($source, $fields, $answers, [...$visiting, $fieldId]) && $matches;
     }
 
     /** @return array<int, array<string, mixed>> */
