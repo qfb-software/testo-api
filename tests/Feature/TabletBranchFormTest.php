@@ -131,6 +131,39 @@ class TabletBranchFormTest extends TestCase
             ->assertJsonPath('branches.0.forms.0.submission.answer_rows.0.measurement_method', 'Daldırma yöntemi');
     }
 
+    public function test_new_rule_can_be_autosaved_before_its_name_is_entered(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $form = FormNode::create([
+            'type' => 'form',
+            'title' => 'Kural taslağı testi',
+            'fields' => [],
+            'metadata' => [],
+            'active' => true,
+        ]);
+
+        $this->actingAs($admin, 'sanctum')
+            ->putJson("/api/admin/forms/{$form->id}", [
+                'fields' => [[
+                    'id' => 'temperature',
+                    'label' => 'Sıcaklığı girin',
+                    'type' => 'temperature',
+                    'required' => true,
+                    'unit' => '°C',
+                    'rules' => [[
+                        'name' => '',
+                        'operator' => 'gt',
+                        'value' => '4',
+                        'severity' => 'critical',
+                        'action' => '',
+                    ]],
+                ]],
+            ])
+            ->assertOk()
+            ->assertJsonPath('fields.0.rules.0.name', null)
+            ->assertJsonPath('fields.0.rules.0.operator', 'gt');
+    }
+
     public function test_select_answers_are_validated_against_options_without_nested_rule_arrays(): void
     {
         $user = User::factory()->create(['role' => 'admin']);
@@ -165,6 +198,115 @@ class TabletBranchFormTest extends TestCase
         $this->postJson("/api/tablet/branches/{$first->id}/forms/{$form->id}/submit", ['shift' => '1. Vardiya', 'answers' => ['ok' => true]])->assertCreated();
         $this->getJson("/api/tablet/branches/{$first->id}/forms")->assertJsonPath('forms.0.completed_shifts.0', '1. Vardiya');
         $this->getJson("/api/admin/branches/{$second->id}/forms")->assertJsonPath("overrides.{$form->id}.shifts.0", '2. Vardiya');
+    }
+
+    public function test_branch_form_creation_copies_templates_without_changing_existing_branch_forms(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $first = Branch::create(['name' => 'Yeni şube A', 'timezone' => 'Europe/Istanbul']);
+        $second = Branch::create(['name' => 'Yeni şube B', 'timezone' => 'Europe/Istanbul']);
+        $sourceFields = [['id' => 'source_q', 'label' => 'Kaynak soru', 'type' => 'text', 'required' => true]];
+        $source = FormNode::create([
+            'type' => 'form', 'title' => 'Ortak şablon', 'fields' => $sourceFields,
+            'metadata' => ['category' => 'GENEL', 'frequency' => 'Günlük'], 'active' => true,
+        ]);
+        $first->forms()->attach($source->id);
+        $second->forms()->attach($source->id);
+
+        $this->actingAs($admin, 'sanctum')
+            ->postJson("/api/admin/branches/{$first->id}/forms", [
+                'source_form_id' => $source->id,
+                'title' => 'Şubeye özel kontrol',
+                'form_mode' => 'required',
+                'shifts' => ['1. Vardiya'],
+            ])
+            ->assertCreated()
+            ->assertJsonPath('metadata.branch_scoped', true)
+            ->assertJsonPath('metadata.category', 'GENEL');
+
+        $created = FormNode::where('title', 'Şubeye özel kontrol')->firstOrFail();
+        $this->assertSame($sourceFields, $created->fields);
+        $this->assertSame($sourceFields, $source->fresh()->fields);
+        $this->getJson("/api/admin/branches/{$first->id}/forms")
+            ->assertOk()
+            ->assertJsonPath('form_ids.1', $created->id)
+            ->assertJsonPath("overrides.{$created->id}.shifts.0", '1. Vardiya');
+        $this->getJson("/api/admin/branches/{$second->id}/forms")
+            ->assertOk()
+            ->assertJsonPath('form_ids.0', $source->id)
+            ->assertJsonCount(1, 'form_ids');
+
+        $branchFields = [['id' => 'branch_q', 'label' => 'Yalnız A şubesinde', 'type' => 'checkbox', 'required' => true]];
+        $this->putJson("/api/admin/branches/{$first->id}/forms/{$created->id}", [
+            'title' => 'Şubeye özel kontrol', 'fields' => $branchFields,
+        ])->assertOk();
+        $branchMetadata = $created->fresh()->metadata;
+        $branchMetadata['valid_from'] = now()->toDateString();
+        $branchMetadata['version_status'] = 'approved';
+        $this->putJson("/api/admin/forms/{$created->id}", ['metadata' => $branchMetadata, 'active' => true])->assertOk();
+        $this->getJson("/api/tablet/branches/{$first->id}/forms")
+            ->assertOk()
+            ->assertJsonPath('forms.1.fields', $branchFields);
+        $this->getJson("/api/tablet/branches/{$second->id}/forms")
+            ->assertOk()
+            ->assertJsonPath('forms.0.fields', $sourceFields);
+    }
+
+    public function test_new_branch_category_is_local_metadata_and_not_a_library_folder(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $branch = Branch::create(['name' => 'Kategori şubesi', 'timezone' => 'Europe/Istanbul']);
+        $this->actingAs($admin, 'sanctum')
+            ->postJson("/api/admin/branches/{$branch->id}/forms", [
+                'title' => 'Açılış kontrolü', 'new_category' => 'Açılış',
+                'form_mode' => 'optional', 'shifts' => ['2. Vardiya'],
+            ])
+            ->assertCreated()
+            ->assertJsonPath('metadata.category', 'Açılış')
+            ->assertJsonPath('metadata.form_mode', 'optional')
+            ->assertJsonPath('parent_id', null);
+
+        $this->assertDatabaseCount('form_nodes', 1);
+        $this->getJson("/api/admin/branches/{$branch->id}/forms")
+            ->assertOk()
+            ->assertJsonPath('overrides.1.shifts.0', '2. Vardiya');
+    }
+
+    public function test_branch_form_category_moves_are_isolated_and_branch_copy_is_repeat_safe(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $source = Branch::create(['name' => 'Kaynak şube', 'timezone' => 'Europe/Istanbul']);
+        $target = Branch::create(['name' => 'Hedef şube', 'timezone' => 'Europe/Istanbul']);
+        $fields = [['id' => 'check', 'label' => 'Kontrol sorusu', 'type' => 'checkbox', 'required' => true]];
+        $form = FormNode::create([
+            'type' => 'form', 'title' => 'Kontrol', 'fields' => $fields,
+            'metadata' => ['category' => 'Genel', 'version_status' => 'approved', 'valid_from' => now()->toDateString()], 'active' => true,
+        ]);
+        $source->forms()->attach($form->id, ['custom_title' => 'Kaynak form', 'custom_fields' => json_encode($fields), 'shifts' => json_encode(['1. Vardiya'])]);
+        $target->forms()->attach($form->id);
+
+        $this->actingAs($admin, 'sanctum')
+            ->putJson("/api/admin/branches/{$source->id}/forms/{$form->id}/category", ['category' => 'Açılış'])
+            ->assertOk()
+            ->assertJsonPath('category', 'Açılış');
+        $this->getJson("/api/admin/branches/{$source->id}/forms")->assertJsonPath("overrides.{$form->id}.category", 'Açılış');
+        $this->getJson("/api/admin/branches/{$target->id}/forms")->assertJsonPath("overrides.{$form->id}.category", 'Genel');
+
+        $this->postJson("/api/admin/branches/{$source->id}/copy-forms", ['target_branch_id' => $target->id])
+            ->assertOk()->assertJsonPath('copied', 1)->assertJsonPath('skipped', 0);
+        $targetForms = $this->getJson("/api/admin/branches/{$target->id}/forms")->assertOk()->json('overrides');
+        $this->assertCount(2, $targetForms);
+        $copiedId = collect($targetForms)->keys()->first(fn ($id) => (int) $id !== $form->id);
+        $this->assertNotNull($copiedId);
+        $this->assertSame('Açılış', $targetForms[$copiedId]['category']);
+        $this->assertSame(['1. Vardiya'], $targetForms[$copiedId]['shifts']);
+        $this->assertSame($fields, $targetForms[$copiedId]['fields']);
+
+        $this->postJson("/api/admin/branches/{$source->id}/copy-forms", ['target_branch_id' => $target->id])
+            ->assertOk()->assertJsonPath('copied', 0)->assertJsonPath('skipped', 1);
+        $this->assertDatabaseCount('form_nodes', 2);
+        $this->getJson("/api/tablet/branches/{$source->id}/forms")->assertJsonPath('forms.0.metadata.category', 'Açılış');
+        $this->getJson("/api/tablet/branches/{$target->id}/forms")->assertJsonPath('forms.1.metadata.category', 'Açılış');
     }
 
     public function test_hidden_conditional_required_question_does_not_block_submission(): void

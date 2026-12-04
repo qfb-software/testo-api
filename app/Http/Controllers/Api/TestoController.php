@@ -196,7 +196,16 @@ class TestoController extends Controller
         $data = $request->validate(['title' => ['sometimes', 'required', 'string', 'max:160'], 'parent_id' => ['sometimes', 'nullable', 'exists:form_nodes,id'], 'fields' => ['sometimes', 'array'], 'metadata' => ['sometimes', 'array'], 'active' => ['sometimes', 'boolean']]);
         if ($node->type === 'form' && ($data['metadata']['version_status'] ?? null) === 'approved' && ($node->metadata['version_status'] ?? null) !== 'approved') {
             $effectiveMetadata = $data['metadata'];
-            if (empty($effectiveMetadata['valid_from']) || empty($effectiveMetadata['category']) || empty($effectiveMetadata['frequency']) || empty($node->fields)) {
+            $isBranchScoped = ! empty($node->metadata['branch_scoped']);
+            $fields = $node->fields ?? [];
+            if ($isBranchScoped) {
+                $override = DB::table('branch_forms')->where('form_node_id', $node->id)->whereNotNull('custom_fields')->value('custom_fields');
+                $fields = is_string($override) ? (json_decode($override, true) ?: []) : $fields;
+            }
+            $metadataIncomplete = empty($effectiveMetadata['valid_from'])
+                || empty($fields)
+                || (! $isBranchScoped && (empty($effectiveMetadata['category']) || empty($effectiveMetadata['frequency'])));
+            if ($metadataIncomplete) {
                 return response()->json(['message' => 'Yayın öncesinde başlangıç tarihi, kategori, sıklık ve en az bir doğrulanmış alan tanımlayın.'], 422);
             }
         }
@@ -312,8 +321,147 @@ class TestoController extends Controller
                 'fields' => $form->pivot->custom_fields ? json_decode($form->pivot->custom_fields, true) : $form->fields,
                 'position' => $form->pivot->position,
                 'shifts' => $form->pivot->shifts ? json_decode($form->pivot->shifts, true) : ($form->metadata['shifts'] ?? []),
+                'category' => $form->pivot->category ?: ($form->metadata['tablet_group'] ?? $form->metadata['category'] ?? $form->parent?->title ?? 'Kategorisiz formlar'),
             ]]),
         ]);
+    }
+
+    public function copyBranchForms(Request $request, Branch $branch)
+    {
+        $data = $request->validate(['target_branch_id' => ['required', 'integer', 'exists:branches,id']]);
+        $target = Branch::findOrFail($data['target_branch_id']);
+        if ($target->id === $branch->id) {
+            return response()->json(['message' => 'Hedef olarak farklı bir şube seçin.'], 422);
+        }
+
+        $result = DB::transaction(function () use ($branch, $target): array {
+            $sourceForms = $branch->forms()->where('form_nodes.type', 'form')->orderBy('branch_forms.position')->get();
+            if ($sourceForms->isEmpty()) {
+                abort(422, 'Kaynak şubede kopyalanacak form bulunamadı.');
+            }
+
+            $targetForms = $target->forms()->where('form_nodes.type', 'form')->get();
+            $existingCopies = $targetForms->mapWithKeys(function (FormNode $form): array {
+                $metadata = $form->metadata ?? [];
+                return isset($metadata['copied_from_branch_id'], $metadata['copied_from_form_node_id'])
+                    ? [$metadata['copied_from_branch_id'].':'.$metadata['copied_from_form_node_id'] => true]
+                    : [];
+            });
+            $nextPosition = (int) $target->forms()->max('branch_forms.position') + 1;
+            $copied = 0;
+            $skipped = 0;
+
+            foreach ($sourceForms as $sourceForm) {
+                $copyKey = $branch->id.':'.$sourceForm->id;
+                if ($existingCopies->has($copyKey)) {
+                    $skipped++;
+                    continue;
+                }
+
+                $category = $sourceForm->pivot->category ?: ($sourceForm->metadata['tablet_group'] ?? $sourceForm->metadata['category'] ?? $sourceForm->parent?->title ?? 'Kategorisiz formlar');
+                $fields = $this->assignedFields($sourceForm);
+                $metadata = $sourceForm->metadata ?? [];
+                $metadata['branch_scoped'] = true;
+                $metadata['category'] = $category;
+                $metadata['copied_from_branch_id'] = $branch->id;
+                $metadata['copied_from_form_node_id'] = $sourceForm->id;
+                unset($metadata['shifts']);
+
+                $copy = FormNode::create([
+                    'parent_id' => null,
+                    'type' => 'form',
+                    'title' => $sourceForm->pivot->custom_title ?: $sourceForm->title,
+                    'fields' => $fields,
+                    'metadata' => $metadata,
+                    'position' => $nextPosition,
+                    'active' => $sourceForm->active,
+                ]);
+
+                $target->forms()->attach($copy->id, [
+                    'position' => $nextPosition++,
+                    'custom_title' => $copy->title,
+                    'custom_fields' => json_encode($fields, JSON_UNESCAPED_UNICODE),
+                    'shifts' => json_encode($this->assignedShifts($sourceForm)),
+                    'category' => $category,
+                ]);
+                $copied++;
+            }
+
+            return compact('copied', 'skipped');
+        });
+
+        return response()->json($result);
+    }
+
+    public function createBranchForm(Request $request, Branch $branch)
+    {
+        $data = $request->validate([
+            'title' => ['nullable', 'string', 'max:160'],
+            'source_form_id' => ['nullable', 'integer', 'exists:form_nodes,id'],
+            'parent_id' => ['nullable', 'integer', 'exists:form_nodes,id'],
+            'new_category' => ['nullable', 'string', 'max:160'],
+            'form_mode' => ['required', Rule::in(['required', 'optional'])],
+            'shifts' => ['required', 'array', 'min:1', 'max:2'],
+            'shifts.*' => ['required', 'distinct', Rule::in(['1. Vardiya', '2. Vardiya'])],
+        ]);
+
+        $sourceForm = ! empty($data['source_form_id']) ? FormNode::findOrFail($data['source_form_id']) : null;
+        if ($sourceForm && $sourceForm->type !== 'form') {
+            return response()->json(['message' => 'Başlangıç şablonu olarak bir form seçin.'], 422);
+        }
+        if (! $sourceForm && empty(trim($data['title'] ?? ''))) {
+            return response()->json(['message' => 'Yeni forma bir ad verin.'], 422);
+        }
+        if ($sourceForm && (! empty($data['parent_id']) || ! empty(trim($data['new_category'] ?? '')))) {
+            return response()->json(['message' => 'Şablon seçildiğinde kategori ve sorular şablondan alınır.'], 422);
+        }
+
+        if (! empty($data['parent_id']) && ! empty(trim($data['new_category'] ?? ''))) {
+            return response()->json(['message' => 'Mevcut klasörü seçin veya yeni kategori adı girin; ikisini birlikte kullanmayın.'], 422);
+        }
+        if (! empty($data['parent_id']) && FormNode::whereKey($data['parent_id'])->value('type') !== 'folder') {
+            return response()->json(['message' => 'Form yalnızca bir klasörün içine eklenebilir.'], 422);
+        }
+
+        $form = DB::transaction(function () use ($branch, $data, $sourceForm) {
+            $parentId = $sourceForm?->parent_id ?? ($data['parent_id'] ?? null);
+            $newCategory = trim($data['new_category'] ?? '');
+            $metadata = $sourceForm?->metadata ?? [];
+            if (! $sourceForm && $newCategory !== '') {
+                // Categories are branch-local labels; don't pollute the shared form library tree.
+                $metadata['category'] = $newCategory;
+            }
+            $metadata['form_mode'] = $data['form_mode'];
+            $metadata['version_status'] = 'draft';
+            $metadata['branch_scoped'] = true;
+            $categoryFolder = $parentId ? FormNode::find($parentId) : null;
+            $metadata['category'] = $metadata['category'] ?? $categoryFolder?->title ?? 'Genel';
+            $metadata['frequency'] = $metadata['frequency'] ?? 'Günlük';
+            unset($metadata['shifts']);
+            $fields = $sourceForm?->fields ?? [];
+            $title = trim($data['title'] ?? '') ?: ($sourceForm?->title ?? '');
+            $form = FormNode::create([
+                'parent_id' => $parentId,
+                'type' => 'form',
+                'title' => $title,
+                'fields' => $fields,
+                'metadata' => $metadata,
+                'position' => (int) FormNode::where('parent_id', $parentId)->max('position') + 1,
+                'active' => true,
+            ]);
+
+            $branch->forms()->attach($form->id, [
+                'position' => (int) $branch->forms()->max('branch_forms.position') + 1,
+                'custom_title' => $form->title,
+                'custom_fields' => json_encode($fields, JSON_UNESCAPED_UNICODE),
+                'shifts' => json_encode($data['shifts']),
+                'category' => $metadata['category'],
+            ]);
+
+            return $form;
+        });
+
+        return response()->json($form, 201);
     }
 
     public function updateAssignedShifts(Request $request, Branch $branch, FormNode $form)
@@ -324,6 +472,14 @@ class TestoController extends Controller
         return response()->json(['shifts' => $data['shifts']]);
     }
 
+    public function updateAssignedCategory(Request $request, Branch $branch, FormNode $form)
+    {
+        abort_unless($form->type === 'form' && $branch->forms()->whereKey($form->id)->exists(), 404);
+        $data = $request->validate(['category' => ['required', 'string', 'max:160']]);
+        $branch->forms()->updateExistingPivot($form->id, ['category' => trim($data['category'])]);
+        return response()->json(['category' => trim($data['category'])]);
+    }
+
     private function assignedShifts(FormNode $form): array
     {
         return $form->pivot?->shifts !== null ? (json_decode($form->pivot->shifts, true) ?: []) : ($form->metadata['shifts'] ?? []);
@@ -332,7 +488,6 @@ class TestoController extends Controller
     public function updateBranchForm(Request $request, Branch $branch, FormNode $form)
     {
         abort_unless($form->type === 'form' && $branch->forms()->whereKey($form->id)->exists(), 404);
-        abort_unless(($form->metadata['version_status'] ?? null) !== 'approved', 409, 'Onaylı form salt okunurdur. Değişiklik için yeni taslak sürüm oluşturun.');
         $data = $request->validate(['title' => ['required', 'string', 'max:160'], 'fields' => ['present', 'array']]);
         $data['fields'] = $this->validateFields($data['fields']);
         $branch->forms()->updateExistingPivot($form->id, ['custom_title' => $data['title'], 'custom_fields' => json_encode($data['fields'], JSON_UNESCAPED_UNICODE)]);
@@ -347,11 +502,34 @@ class TestoController extends Controller
         $today = now($branch->timezone)->toDateString();
         $forms = $branch->forms()->with('parent')->where('type', 'form')->where('form_nodes.active', true)->orderBy('branch_forms.position')->get()
             ->filter(fn (FormNode $form) => $this->isPublishedForDate($form, $today));
-        $submitted = DailySubmission::where('branch_id', $branch->id)->whereDate('submission_date', $today)->get(['form_node_id', 'shift'])->groupBy('form_node_id');
+        $submitted = DailySubmission::where('branch_id', $branch->id)->whereDate('submission_date', $today)->get(['form_node_id', 'shift', 'answers', 'notes', 'submitted_at'])->groupBy('form_node_id');
         $products = Product::where('active', true)->orderBy('category')->orderBy('name')->pluck('name')->values()->all();
 
         $measurementMethods = MeasurementMethod::where('active', true)->pluck('name', 'id');
-        return response()->json(['branch' => $branch->only('id', 'name', 'timezone'), 'date' => $today, 'forms' => $forms->map(fn (FormNode $form) => $form->only('id', 'parent_id', 'position') + ['title' => $form->pivot->custom_title ?: $form->title, 'fields' => collect($this->assignedFields($form))->map(function ($field) use ($products, $measurementMethods) { if (($field['type'] ?? null) === 'product') $field['options'] = $products; $methods = collect($field['measurement_method_ids'] ?? [])->map(fn ($id) => $measurementMethods[$id] ?? null)->filter()->values()->all(); if ($methods) $field['measurement_methods'] = $methods; return $field; })->values(), 'metadata' => array_merge($form->metadata ?? [], ['shifts' => $this->assignedShifts($form)]), 'folder' => $form->parent?->title, 'completed' => $submitted->has($form->id), 'completed_shifts' => ($submitted->get($form->id) ?? collect())->pluck('shift')->values()])]);
+        return response()->json(['branch' => $branch->only('id', 'name', 'timezone'), 'date' => $today, 'forms' => $forms->map(function (FormNode $form) use ($submitted, $products, $measurementMethods) {
+            $entries = $submitted->get($form->id) ?? collect();
+            $fields = collect($this->assignedFields($form))->map(function ($field) use ($products, $measurementMethods) {
+                if (($field['type'] ?? null) === 'product') $field['options'] = $products;
+                $methods = collect($field['measurement_method_ids'] ?? [])->map(fn ($id) => $measurementMethods[$id] ?? null)->filter()->values()->all();
+                if ($methods) $field['measurement_methods'] = $methods;
+                return $field;
+            })->values();
+
+            return $form->only('id', 'parent_id', 'position') + [
+                'title' => $form->pivot->custom_title ?: $form->title,
+                'fields' => $fields,
+                'metadata' => array_merge($form->metadata ?? [], [
+                    'shifts' => $this->assignedShifts($form),
+                    'category' => $form->pivot->category ?: ($form->metadata['category'] ?? $form->parent?->title ?? 'Genel'),
+                ]),
+                'folder' => $form->parent?->title,
+                'completed' => $entries->isNotEmpty(),
+                'completed_shifts' => $entries->pluck('shift')->unique()->values(),
+                // Keep the latest answer set per shift for the tablet's read-only view.
+                'submissions_by_shift' => $entries->sortBy('submitted_at')->mapWithKeys(fn (DailySubmission $entry) => [$entry->shift ?: 'Belirtilmemiş' => ['answers' => $entry->answers ?? [], 'notes' => $entry->notes ?? [], 'submitted_at' => $entry->submitted_at]]),
+                'submission_count_by_shift' => $entries->groupBy(fn (DailySubmission $entry) => $entry->shift ?: 'Belirtilmemiş')->map->count(),
+            ];
+        })]);
     }
 
     public function submit(Request $request, Branch $branch, FormNode $form)
@@ -364,6 +542,7 @@ class TestoController extends Controller
         abort_unless($assignment !== null, 404);
         $data = $request->validate(['answers' => ['required', 'array'], 'shift' => ['nullable', 'string', 'max:80'], 'notes' => ['sometimes', 'array'], 'notes.*' => ['nullable', 'string', 'max:2000'], 'measurement_methods' => ['sometimes', 'array'], 'measurement_methods.*' => ['nullable', 'string', 'max:160']]);
         $shift = $data['shift'] ?? '';
+        $isOptional = ($assignment->metadata['form_mode'] ?? 'required') === 'optional';
         $allowedShifts = $this->assignedShifts($assignment);
         if ($allowedShifts && ! in_array($shift, $allowedShifts, true)) return response()->json(['message' => 'Bu form için geçerli bir vardiya seçin.'], 422);
         if ($shift && isset(($branch->shift_schedule ?? [])[$shift])) {
@@ -396,7 +575,7 @@ class TestoController extends Controller
                     'date' => ['date_format:Y-m-d'],
                     'checkbox' => ['boolean'],
                     'select' => [Rule::in($field['options'] ?? [])],
-                    'product' => [Rule::in(Product::where('active', true)->pluck('name')->all())],
+                    'product' => ['string', 'max:160'],
                     default => ['string', 'max:5000'],
                 },
             ];
@@ -412,16 +591,32 @@ class TestoController extends Controller
         $visibleIds = collect($fields)->filter(fn ($field) => $this->fieldIsVisible($field, $fields, $data['answers'] ?? []))->pluck('id')->all();
         $notes = array_filter(array_intersect_key($data['notes'] ?? [], array_flip($visibleIds)), fn ($value) => is_string($value) && trim($value) !== '');
         try {
-            $submission = DailySubmission::create([
-                'branch_id' => $branch->id,
-                'form_node_id' => $form->id,
-                'user_id' => $request->user()->id,
-                'submission_date' => $today,
-                'shift' => $shift,
-                'answers' => array_merge($validated['answers'], isset($validated['measurement_methods']) ? ['__measurement_methods' => $validated['measurement_methods']] : []),
-                'notes' => $notes,
-                'submitted_at' => now($branch->timezone),
-            ]);
+            $submission = DB::transaction(function () use ($branch, $form, $request, $today, $shift, $isOptional, $validated, $notes) {
+                // Serialize submissions per branch so required-form duplicate
+                // protection remains reliable now that optional forms can repeat.
+                Branch::whereKey($branch->id)->lockForUpdate()->firstOrFail();
+                if (! $isOptional && DailySubmission::where('branch_id', $branch->id)
+                    ->where('form_node_id', $form->id)
+                    ->whereDate('submission_date', $today)
+                    ->where('shift', $shift)
+                    ->exists()) {
+                    return null;
+                }
+
+                return DailySubmission::create([
+                    'branch_id' => $branch->id,
+                    'form_node_id' => $form->id,
+                    'user_id' => $request->user()->id,
+                    'submission_date' => $today,
+                    'shift' => $shift,
+                    'answers' => array_merge($validated['answers'], isset($validated['measurement_methods']) ? ['__measurement_methods' => $validated['measurement_methods']] : []),
+                    'notes' => $notes,
+                    'submitted_at' => now($branch->timezone),
+                ]);
+            });
+            if (! $submission) {
+                return response()->json(['message' => 'Bu zorunlu form bu vardiyada bugün zaten gönderilmiş.'], 409);
+            }
         } catch (QueryException) {
             return response()->json(['message' => 'Bu form bugün zaten gönderilmiş.'], 409);
         }
@@ -567,7 +762,7 @@ class TestoController extends Controller
 
     private function validateFields(array $fields): array
     {
-        validator(['fields' => $fields], ['fields' => ['array', 'max:80'], 'fields.*.id' => ['required', 'alpha_dash', 'distinct'], 'fields.*.label' => ['required', 'string', 'max:500'], 'fields.*.type' => ['required', Rule::in(['text', 'number', 'temperature', 'date', 'checkbox', 'select', 'product'])], 'fields.*.required' => ['boolean'], 'fields.*.visible_if' => ['nullable', 'array'], 'fields.*.visible_if.field_id' => ['required_with:fields.*.visible_if', 'string', 'max:160'], 'fields.*.visible_if.equals' => ['present_with:fields.*.visible_if'], 'fields.*.help_text' => ['nullable', 'string', 'max:2000'], 'fields.*.unit' => ['nullable', 'string', 'max:24'], 'fields.*.options' => ['array', 'max:50'], 'fields.*.options.*' => ['string', 'max:160'], 'fields.*.measurement_method_ids' => ['sometimes', 'array', 'max:20'], 'fields.*.measurement_method_ids.*' => ['integer', 'distinct', 'exists:measurement_methods,id'], 'fields.*.min_entries' => ['nullable', 'integer', 'min:1', 'max:100'], 'fields.*.rules' => ['nullable', 'array', 'max:20'], 'fields.*.rules.*.name' => ['required', 'string', 'max:120'], 'fields.*.rules.*.operator' => ['required', Rule::in(['gt', 'gte', 'lt', 'lte', 'eq', 'neq', 'contains', 'not_contains', 'is_empty', 'not_empty'])], 'fields.*.rules.*.value' => ['nullable'], 'fields.*.rules.*.severity' => ['nullable', Rule::in(['info', 'warning', 'critical'])], 'fields.*.rules.*.action' => ['nullable', 'string', 'max:1000'], 'fields.*.corrective_action' => ['nullable', 'string', 'max:1000'], 'fields.*.warning_min' => ['nullable', 'numeric'], 'fields.*.warning_max' => ['nullable', 'numeric'], 'fields.*.alarm_min' => ['nullable', 'numeric'], 'fields.*.alarm_max' => ['nullable', 'numeric']])->validate();
+        validator(['fields' => $fields], ['fields' => ['array', 'max:80'], 'fields.*.id' => ['required', 'alpha_dash', 'distinct'], 'fields.*.label' => ['required', 'string', 'max:500'], 'fields.*.type' => ['required', Rule::in(['text', 'number', 'temperature', 'date', 'checkbox', 'select', 'product'])], 'fields.*.required' => ['boolean'], 'fields.*.visible_if' => ['nullable', 'array'], 'fields.*.visible_if.field_id' => ['required_with:fields.*.visible_if', 'string', 'max:160'], 'fields.*.visible_if.equals' => ['present_with:fields.*.visible_if'], 'fields.*.help_text' => ['nullable', 'string', 'max:2000'], 'fields.*.unit' => ['nullable', 'string', 'max:24'], 'fields.*.options' => ['array', 'max:50'], 'fields.*.options.*' => ['string', 'max:160'], 'fields.*.measurement_method_ids' => ['sometimes', 'array', 'max:20'], 'fields.*.measurement_method_ids.*' => ['integer', 'distinct', 'exists:measurement_methods,id'], 'fields.*.min_entries' => ['nullable', 'integer', 'min:1', 'max:100'], 'fields.*.rules' => ['nullable', 'array', 'max:20'], 'fields.*.rules.*.name' => ['nullable', 'string', 'max:120'], 'fields.*.rules.*.operator' => ['required', Rule::in(['gt', 'gte', 'lt', 'lte', 'eq', 'neq', 'contains', 'not_contains', 'is_empty', 'not_empty'])], 'fields.*.rules.*.value' => ['nullable'], 'fields.*.rules.*.severity' => ['nullable', Rule::in(['info', 'warning', 'critical'])], 'fields.*.rules.*.action' => ['nullable', 'string', 'max:1000'], 'fields.*.corrective_action' => ['nullable', 'string', 'max:1000'], 'fields.*.warning_min' => ['nullable', 'numeric'], 'fields.*.warning_max' => ['nullable', 'numeric'], 'fields.*.alarm_min' => ['nullable', 'numeric'], 'fields.*.alarm_max' => ['nullable', 'numeric']])->validate();
         foreach ($fields as $field) {
             if (isset($field['warning_min'], $field['warning_max']) && $field['warning_min'] > $field['warning_max']) {
                 throw \Illuminate\Validation\ValidationException::withMessages(['fields' => 'Alt sınır üst sınırdan büyük olamaz.']);
@@ -635,6 +830,7 @@ class TestoController extends Controller
             'metadata.source_outline' => ['nullable', 'array', 'max:200'],
             'metadata.source_outline.*' => ['string', 'max:500'],
             'metadata.source_verified' => ['nullable', 'boolean'],
+            'metadata.branch_scoped' => ['nullable', 'boolean'],
         ])->validate();
 
         return $metadata;

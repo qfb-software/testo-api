@@ -11,6 +11,6 @@ class Branch extends Model
     protected function casts(): array { return ['active' => 'boolean', 'shift_schedule' => 'array']; }
 
     public function users() { return $this->belongsToMany(User::class)->withPivot('notify_missing_forms'); }
-    public function forms() { return $this->belongsToMany(FormNode::class, 'branch_forms')->withPivot(['custom_title', 'custom_fields', 'position', 'shifts']); }
+    public function forms() { return $this->belongsToMany(FormNode::class, 'branch_forms')->withPivot(['custom_title', 'custom_fields', 'position', 'shifts', 'category']); }
     public function submissions() { return $this->hasMany(DailySubmission::class); }
 }
