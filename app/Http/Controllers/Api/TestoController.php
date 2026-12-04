@@ -83,16 +83,7 @@ class TestoController extends Controller
 
     public function deleteBranch(Branch $branch)
     {
-        $hasDependencies = $branch->forms()->exists()
-            || $branch->users()->exists()
-            || $branch->submissions()->exists()
-            || DB::table('missing_form_reminders')->where('branch_id', $branch->id)->exists();
-
-        if ($hasDependencies) {
-            return response()->json(['message' => 'Bu şubede form ataması, kullanıcı veya geçmiş kayıt var. Verileri korumak için şubeyi silmek yerine pasife alın.'], 409);
-        }
-
-        $branch->delete();
+        DB::transaction(fn () => $branch->delete());
 
         return response()->noContent();
     }
