@@ -83,10 +83,23 @@ body{font-family:DejaVu Sans,sans-serif;color:#26352f;font-size:10px;line-height
                 <tr><td class="answer-label">{{ $answer['label'] }}</td><td>{{ $display }}{{ !empty($answer['unit']) ? ' '.$answer['unit'] : '' }}</td><td>@if($critical)<span class="risk">{{ $matched['name'] ?? 'Kritik' }}@elseif($warning)<span class="warning">{{ $matched['name'] ?? 'Uyarı' }}@elseif($matched)<span>{{ $matched['name'] }}@else—@endif</span>@if(($critical || $warning) && (!empty($matched['action']) || !empty($answer['corrective_action'])))<br>{{ $matched['action'] ?? $answer['corrective_action'] }}@endif</td><td>@if(!empty($answer['measurement_method']))<div>Ölçüm şekli: {{ $answer['measurement_method'] }}</div>@endif @if(!empty($answer['note']))<div class="note">Açıklama: {{ $answer['note'] }}</div>@endif @if(empty($answer['measurement_method']) && empty($answer['note']))—@endif</td></tr>
             @endforeach
             </tbody></table>
+            @if(count($form['submission_history'] ?? []) > 1)
+                <div class="section-title">Önceki gönderimler ({{ count($form['submission_history']) - 1 }})</div>
+                @foreach(collect($form['submission_history'])->slice(0, -1)->reverse() as $previous)
+                    @php $previousAnswers = collect($previous['answer_rows'] ?? []); @endphp
+                    <div class="branch-meta">{{ $previous['user'] ?? 'Kullanıcı bilgisi yok' }} · {{ $previous['submitted_at'] ?? 'Gönderim saati yok' }} · {{ $previousAnswers->filter(fn ($answer) => ($answer['value'] ?? null) !== null && ($answer['value'] ?? '') !== '')->count() }} / {{ $previousAnswers->count() }} cevap</div>
+                    <table class="answer-table"><thead><tr><th style="width:28%">Soru</th><th style="width:24%">Cevap</th><th>Açıklama / ölçüm şekli</th></tr></thead><tbody>
+                    @foreach($previousAnswers as $answer)
+                        @php $value = $answer['value'] ?? null; $display = $value === null || $value === '' ? 'Cevap yok' : (is_bool($value) ? ($value ? 'Evet' : 'Hayır') : (is_array($value) ? implode(', ', $value) : (string)$value)); @endphp
+                        <tr><td class="answer-label">{{ $answer['label'] }}</td><td>{{ $display }}{{ !empty($answer['unit']) ? ' '.$answer['unit'] : '' }}</td><td>@if(!empty($answer['measurement_method']))Ölçüm şekli: {{ $answer['measurement_method'] }}@endif @if(!empty($answer['note']))<div class="note">Açıklama: {{ $answer['note'] }}</div>@endif @if(empty($answer['measurement_method']) && empty($answer['note']))—@endif</td></tr>
+                    @endforeach
+                    </tbody></table>
+                @endforeach
+            @endif
         </div>
     @endforeach
     <div class="section-title">Eksik zorunlu formlar</div>
-    @forelse($branchForms->filter(fn ($form) => ($form['form_mode'] ?? 'required') !== 'optional' && empty($form['submission']) as $form)
+    @forelse($branchForms->filter(fn ($form) => ($form['form_mode'] ?? 'required') !== 'optional' && empty($form['submission'])) as $form)
         <div class="missing-form"><b>{{ $form['title'] }}</b><span>Henüz gönderilmedi</span></div>
     @empty
         <div class="muted">Eksik zorunlu form yok.</div>

@@ -57,6 +57,23 @@ class TabletBranchFormTest extends TestCase
             ->assertJsonPath('forms.0.metadata.shifts.0', '1. Vardiya');
     }
 
+    public function test_tablet_forms_keep_every_repeat_submission_as_a_separate_record(): void
+    {
+        [$user, $branch, $form] = $this->makeAssignedForm();
+        $endpoint = "/api/tablet/branches/{$branch->id}/forms/{$form->id}/submit";
+        $this->actingAs($user, 'sanctum')
+            ->postJson($endpoint, ['shift' => '1. Vardiya', 'answers' => ['device_number' => 'T-01', 'temperature' => 3]])
+            ->assertCreated();
+        $this->postJson($endpoint, ['shift' => '1. Vardiya', 'repeat' => true, 'answers' => ['device_number' => 'T-02', 'temperature' => 8]])
+            ->assertCreated();
+
+        $this->getJson("/api/tablet/branches/{$branch->id}/forms")
+            ->assertOk()
+            ->assertJsonCount(2, 'forms.0.submissions')
+            ->assertJsonPath('forms.0.submissions.0.answers.device_number', 'T-01')
+            ->assertJsonPath('forms.0.submissions.1.answers.device_number', 'T-02');
+    }
+
     public function test_submit_validates_and_saves_the_branch_override_questions(): void
     {
         [$user, $branch, $form] = $this->makeAssignedForm();

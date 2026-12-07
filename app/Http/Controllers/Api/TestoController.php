@@ -502,7 +502,7 @@ class TestoController extends Controller
         $today = now($branch->timezone)->toDateString();
         $forms = $branch->forms()->with('parent')->where('type', 'form')->where('form_nodes.active', true)->orderBy('branch_forms.position')->get()
             ->filter(fn (FormNode $form) => $this->isPublishedForDate($form, $today));
-        $submitted = DailySubmission::where('branch_id', $branch->id)->whereDate('submission_date', $today)->get(['form_node_id', 'shift', 'answers', 'notes', 'submitted_at'])->groupBy('form_node_id');
+        $submitted = DailySubmission::with('user:id,name')->where('branch_id', $branch->id)->whereDate('submission_date', $today)->orderBy('submitted_at')->orderBy('id')->get(['id', 'form_node_id', 'user_id', 'shift', 'answers', 'notes', 'submitted_at'])->groupBy('form_node_id');
         $products = Product::where('active', true)->orderBy('category')->orderBy('name')->pluck('name')->values()->all();
 
         $measurementMethods = MeasurementMethod::where('active', true)->pluck('name', 'id');
@@ -525,7 +525,15 @@ class TestoController extends Controller
                 'folder' => $form->parent?->title,
                 'completed' => $entries->isNotEmpty(),
                 'completed_shifts' => $entries->pluck('shift')->unique()->values(),
-                // Keep the latest answer set per shift for the tablet's read-only view.
+                'submissions' => $entries->map(fn (DailySubmission $entry) => [
+                    'id' => $entry->id,
+                    'shift' => $entry->shift ?: 'Belirtilmemiş',
+                    'user' => $entry->user?->name,
+                    'answers' => $entry->answers ?? [],
+                    'notes' => $entry->notes ?? [],
+                    'submitted_at' => $entry->submitted_at,
+                ])->values(),
+                // Keep latest per shift for clients that still use the legacy map.
                 'submissions_by_shift' => $entries->sortBy('submitted_at')->mapWithKeys(fn (DailySubmission $entry) => [$entry->shift ?: 'Belirtilmemiş' => ['answers' => $entry->answers ?? [], 'notes' => $entry->notes ?? [], 'submitted_at' => $entry->submitted_at]]),
                 'submission_count_by_shift' => $entries->groupBy(fn (DailySubmission $entry) => $entry->shift ?: 'Belirtilmemiş')->map->count(),
             ];
@@ -540,8 +548,9 @@ class TestoController extends Controller
         abort_unless($form->type === 'form' && $form->active && $this->isPublishedForDate($form, $today), 404);
         $assignment = $branch->forms()->whereKey($form->id)->first();
         abort_unless($assignment !== null, 404);
-        $data = $request->validate(['answers' => ['required', 'array'], 'shift' => ['nullable', 'string', 'max:80'], 'notes' => ['sometimes', 'array'], 'notes.*' => ['nullable', 'string', 'max:2000'], 'measurement_methods' => ['sometimes', 'array'], 'measurement_methods.*' => ['nullable', 'string', 'max:160']]);
+        $data = $request->validate(['answers' => ['required', 'array'], 'shift' => ['nullable', 'string', 'max:80'], 'repeat' => ['sometimes', 'boolean'], 'notes' => ['sometimes', 'array'], 'notes.*' => ['nullable', 'string', 'max:2000'], 'measurement_methods' => ['sometimes', 'array'], 'measurement_methods.*' => ['nullable', 'string', 'max:160']]);
         $shift = $data['shift'] ?? '';
+        $allowRepeat = (bool) ($data['repeat'] ?? false);
         $isOptional = ($assignment->metadata['form_mode'] ?? 'required') === 'optional';
         $allowedShifts = $this->assignedShifts($assignment);
         if ($allowedShifts && ! in_array($shift, $allowedShifts, true)) return response()->json(['message' => 'Bu form için geçerli bir vardiya seçin.'], 422);
@@ -591,11 +600,11 @@ class TestoController extends Controller
         $visibleIds = collect($fields)->filter(fn ($field) => $this->fieldIsVisible($field, $fields, $data['answers'] ?? []))->pluck('id')->all();
         $notes = array_filter(array_intersect_key($data['notes'] ?? [], array_flip($visibleIds)), fn ($value) => is_string($value) && trim($value) !== '');
         try {
-            $submission = DB::transaction(function () use ($branch, $form, $request, $today, $shift, $isOptional, $validated, $notes) {
+            $submission = DB::transaction(function () use ($branch, $form, $request, $today, $shift, $isOptional, $allowRepeat, $validated, $notes) {
                 // Serialize submissions per branch so required-form duplicate
                 // protection remains reliable now that optional forms can repeat.
                 Branch::whereKey($branch->id)->lockForUpdate()->firstOrFail();
-                if (! $isOptional && DailySubmission::where('branch_id', $branch->id)
+                if (! $isOptional && ! $allowRepeat && DailySubmission::where('branch_id', $branch->id)
                     ->where('form_node_id', $form->id)
                     ->whereDate('submission_date', $today)
                     ->where('shift', $shift)
@@ -643,7 +652,7 @@ class TestoController extends Controller
             $submitted = DailySubmission::with(['user:id,name'])->where('branch_id', $branch->id)->whereDate('submission_date', $data['date'])->get()->groupBy('form_node_id');
 
             return ['branch' => $branch->name, 'branch_id' => $branch->id, 'forms' => $branch->forms->map(function (FormNode $form) use ($submitted) {
-                $entries = $submitted->get($form->id, collect());
+                $entries = $submitted->get($form->id, collect())->sortBy('submitted_at')->values();
                 $entry = $entries->last();
                 $answers = $entry?->answers ?? [];
                 $notes = $entry?->notes ?? [];
@@ -666,7 +675,25 @@ class TestoController extends Controller
                     ];
                 })->values();
 
-                return ['id' => $form->id, 'title' => $form->pivot?->custom_title ?: $form->title, 'form_mode' => $form->metadata['form_mode'] ?? 'required', 'shifts' => $form->pivot ? $this->assignedShifts($form) : ($form->metadata['shifts'] ?? []), 'submissions_by_shift' => $entries->mapWithKeys(fn ($record) => [$record->shift ?: 'Belirtilmemiş' => ['user' => $record->user?->name, 'submitted_at' => $record->submitted_at, 'answers' => $record->answers, 'notes' => $record->notes ?? []]]) , 'submission' => $entry ? ['answers' => $answers, 'answer_rows' => $answerRows, 'submitted_at' => $entry->submitted_at, 'shift' => $entry->shift, 'user' => $entry->user?->name] : null];
+                $historyByShift = $entries->groupBy(fn ($record) => $record->shift ?: 'Belirtilmemiş')->map(fn ($records) => $records->sortBy('submitted_at')->map(function ($record) use ($form) {
+                    $recordAnswers = $record->answers ?? [];
+                    $recordNotes = $record->notes ?? [];
+                    $rows = collect($this->assignedFields($form))->map(function (array $field) use ($recordAnswers, $recordNotes): array {
+                        $id = $field['id'] ?? '';
+                        return [
+                            'id' => $id, 'label' => $field['label'] ?? $id, 'unit' => $field['unit'] ?? null,
+                            'warning_min' => $field['warning_min'] ?? null, 'warning_max' => $field['warning_max'] ?? null,
+                            'alarm_min' => $field['alarm_min'] ?? null, 'alarm_max' => $field['alarm_max'] ?? null,
+                            'corrective_action' => $field['corrective_action'] ?? null, 'rules' => $field['rules'] ?? [],
+                            'value' => array_key_exists($id, $recordAnswers) ? $recordAnswers[$id] : null,
+                            'measurement_method' => $recordAnswers['__measurement_methods'][$id] ?? null,
+                            'note' => $recordNotes[$id] ?? null,
+                        ];
+                    })->values();
+                    return ['id' => $record->id, 'user' => $record->user?->name, 'submitted_at' => $record->submitted_at, 'answers' => $recordAnswers, 'notes' => $recordNotes, 'answer_rows' => $rows];
+                })->values());
+
+                return ['id' => $form->id, 'title' => $form->pivot?->custom_title ?: $form->title, 'form_mode' => $form->metadata['form_mode'] ?? 'required', 'shifts' => $form->pivot ? $this->assignedShifts($form) : ($form->metadata['shifts'] ?? []), 'submission_history_by_shift' => $historyByShift, 'submissions_by_shift' => $entries->mapWithKeys(fn ($record) => [$record->shift ?: 'Belirtilmemiş' => ['user' => $record->user?->name, 'submitted_at' => $record->submitted_at, 'answers' => $record->answers, 'notes' => $record->notes ?? []]]) , 'submission' => $entry ? ['answers' => $answers, 'answer_rows' => $answerRows, 'submitted_at' => $entry->submitted_at, 'shift' => $entry->shift, 'user' => $entry->user?->name] : null];
             })];
         });
 
@@ -685,10 +712,12 @@ class TestoController extends Controller
                     return $assignedShifts === [] || in_array($shift, $assignedShifts, true);
                 })->map(function (array $form) use ($shift): array {
                     $submission = $form['submissions_by_shift'][$shift] ?? null;
+                    $form['submission_history'] = $form['submission_history_by_shift'][$shift] ?? [];
                     if ($submission !== null) {
                         $form['submission'] = $submission;
                         $form['submission']['shift'] = $shift;
-                        $form['submission']['answer_rows'] = collect($form['submission']['answer_rows'] ?? [])->map(function (array $answer) use ($submission): array {
+                        $rows = collect($form['submission_history'])->last()['answer_rows'] ?? [];
+                        $form['submission']['answer_rows'] = collect($rows)->map(function (array $answer) use ($submission): array {
                             $id = $answer['id'];
                             $answer['value'] = $submission['answers'][$id] ?? null;
                             $answer['note'] = $submission['notes'][$id] ?? null;
