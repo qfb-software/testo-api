@@ -91,6 +91,10 @@ class TabletBranchFormTest extends TestCase
             ->postJson($endpoint, ['shift' => '1. Vardiya', 'answers' => ['started_at' => '2026-12-07 08:30']])
             ->assertCreated();
 
+        $this->getJson("/api/tablet/branches/{$branch->id}/forms")
+            ->assertOk()
+            ->assertJsonPath('forms.0.metadata.shifts.1', '2. Vardiya');
+
         $reportUrl = '/api/reports?date='.now($branch->timezone)->toDateString().'&branch_id='.$branch->id;
         $this->getJson($reportUrl)->assertOk()->assertJsonPath('branches.0.forms.0.shifts.1', '2. Vardiya');
 

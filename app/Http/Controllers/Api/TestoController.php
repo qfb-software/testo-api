@@ -50,7 +50,7 @@ class TestoController extends Controller
         $user = $request->user();
         $branches = $user->isAdmin() ? Branch::where('active', true) : $user->branches()->where('active', true);
 
-        return $branches->orderBy('name')->get(['branches.id', 'name', 'country_code', 'timezone', 'active']);
+        return $branches->orderBy('name')->get(['branches.id', 'name', 'country_code', 'timezone', 'active', 'shift_schedule']);
     }
 
     public function adminBranches()
@@ -514,17 +514,34 @@ class TestoController extends Controller
                 if ($methods) $field['measurement_methods'] = $methods;
                 return $field;
             })->values();
+            $shifts = $this->assignedShifts($form);
+            $endFieldIds = $fields->filter(fn (array $field) => ($field['type'] ?? null) === 'end')->pluck('id');
+            $carryStarted = $endFieldIds->isNotEmpty() && $entries->contains(fn (DailySubmission $entry) => $entry->shift === '1. Vardiya');
+            if ($carryStarted && ! in_array('2. Vardiya', $shifts, true)) {
+                $shifts[] = '2. Vardiya';
+            }
+            $carryCompleted = $carryStarted && $entries->contains(function (DailySubmission $entry) use ($endFieldIds): bool {
+                if (! in_array($entry->shift, ['1. Vardiya', '2. Vardiya'], true)) return false;
+                return $endFieldIds->every(function ($fieldId) use ($entry): bool {
+                    $value = $entry->answers[$fieldId] ?? null;
+                    return $value !== null && trim((string) $value) !== '';
+                });
+            });
+            $completedShifts = $entries->pluck('shift')->filter()->unique()->values()->all();
+            if ($carryCompleted) {
+                $completedShifts = array_values(array_unique([...$completedShifts, '1. Vardiya', '2. Vardiya']));
+            }
 
             return $form->only('id', 'parent_id', 'position') + [
                 'title' => $form->pivot->custom_title ?: $form->title,
                 'fields' => $fields,
                 'metadata' => array_merge($form->metadata ?? [], [
-                    'shifts' => $this->assignedShifts($form),
+                    'shifts' => $shifts,
                     'category' => $form->pivot->category ?: ($form->metadata['category'] ?? $form->parent?->title ?? 'Genel'),
                 ]),
                 'folder' => $form->parent?->title,
                 'completed' => $entries->isNotEmpty(),
-                'completed_shifts' => $entries->pluck('shift')->unique()->values(),
+                'completed_shifts' => $completedShifts,
                 'submissions' => $entries->map(fn (DailySubmission $entry) => [
                     'id' => $entry->id,
                     'shift' => $entry->shift ?: 'Belirtilmemiş',
