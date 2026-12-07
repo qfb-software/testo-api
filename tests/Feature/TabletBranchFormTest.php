@@ -74,6 +74,37 @@ class TabletBranchFormTest extends TestCase
             ->assertJsonPath('forms.0.submissions.1.answers.device_number', 'T-02');
     }
 
+    public function test_date_time_and_optional_end_answers_carry_form_into_second_shift_until_closed(): void
+    {
+        $user = User::factory()->create(['role' => 'branch_user']);
+        $branch = Branch::create(['name' => 'Vardiya devir testi', 'timezone' => 'Europe/Istanbul']);
+        $user->branches()->attach($branch->id);
+        $fields = [
+            ['id' => 'started_at', 'label' => 'Başlangıç zamanı', 'type' => 'date_time', 'required' => true],
+            ['id' => 'ended_at', 'label' => 'Bitiş zamanı', 'type' => 'end', 'required' => true],
+        ];
+        $form = FormNode::create(['type' => 'form', 'title' => 'Vardiya devreden form', 'fields' => $fields, 'metadata' => ['form_mode' => 'required'], 'active' => true]);
+        $branch->forms()->attach($form->id, ['custom_fields' => json_encode($fields), 'shifts' => json_encode(['1. Vardiya'])]);
+        $endpoint = "/api/tablet/branches/{$branch->id}/forms/{$form->id}/submit";
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson($endpoint, ['shift' => '1. Vardiya', 'answers' => ['started_at' => '2026-12-07 08:30']])
+            ->assertCreated();
+
+        $reportUrl = '/api/reports?date='.now($branch->timezone)->toDateString().'&branch_id='.$branch->id;
+        $this->getJson($reportUrl)->assertOk()->assertJsonPath('branches.0.forms.0.shifts.1', '2. Vardiya');
+
+        $this->postJson($endpoint, ['shift' => '2. Vardiya', 'answers' => ['started_at' => '2026-12-07 14:00']])
+            ->assertCreated();
+        $this->postJson($endpoint, ['shift' => '2. Vardiya', 'repeat' => true, 'answers' => ['started_at' => '2026-12-07 14:00', 'ended_at' => '2026-12-07 18:00']])
+            ->assertCreated();
+        $closedForm = FormNode::create(['type' => 'form', 'title' => 'Kapanmış vardiya formu', 'fields' => $fields, 'metadata' => ['form_mode' => 'required'], 'active' => true]);
+        $branch->forms()->attach($closedForm->id, ['custom_fields' => json_encode($fields), 'shifts' => json_encode(['1. Vardiya'])]);
+        $closedEndpoint = "/api/tablet/branches/{$branch->id}/forms/{$closedForm->id}/submit";
+        $this->postJson($closedEndpoint, ['shift' => '1. Vardiya', 'answers' => ['started_at' => '2026-12-07 08:30', 'ended_at' => '2026-12-07 11:30']])->assertCreated();
+        $this->postJson($closedEndpoint, ['shift' => '2. Vardiya', 'answers' => ['started_at' => '2026-12-07 14:00']])->assertUnprocessable();
+    }
+
     public function test_submit_validates_and_saves_the_branch_override_questions(): void
     {
         [$user, $branch, $form] = $this->makeAssignedForm();

@@ -553,7 +553,19 @@ class TestoController extends Controller
         $allowRepeat = (bool) ($data['repeat'] ?? false);
         $isOptional = ($assignment->metadata['form_mode'] ?? 'required') === 'optional';
         $allowedShifts = $this->assignedShifts($assignment);
-        if ($allowedShifts && ! in_array($shift, $allowedShifts, true)) return response()->json(['message' => 'Bu form için geçerli bir vardiya seçin.'], 422);
+        $fields = $this->assignedFields($assignment);
+        $endFields = collect($fields)->filter(fn ($field) => ($field['type'] ?? null) === 'end')->pluck('id')->all();
+        $previousShiftSubmission = $shift === '2. Vardiya' && $endFields
+            ? DailySubmission::where('branch_id', $branch->id)->where('form_node_id', $form->id)->whereDate('submission_date', $today)->whereIn('shift', ['1. Vardiya', '2. Vardiya'])->latest('submitted_at')->first()
+            : null;
+        $hasOpenPreviousShift = $previousShiftSubmission !== null && collect($endFields)->every(function ($fieldId) use ($previousShiftSubmission) {
+            $value = $previousShiftSubmission->answers[$fieldId] ?? null;
+            return $value === null || trim((string) $value) === '';
+        });
+        if ($previousShiftSubmission !== null && ! $hasOpenPreviousShift) {
+            return response()->json(['message' => 'Bu form bitiş zamanı girilerek kapatılmış.'], 422);
+        }
+        if ($allowedShifts && ! in_array($shift, $allowedShifts, true) && ! $hasOpenPreviousShift) return response()->json(['message' => 'Bu form için geçerli bir vardiya seçin.'], 422);
         if ($shift && isset(($branch->shift_schedule ?? [])[$shift])) {
             $hours = $branch->shift_schedule[$shift];
             $clock = now($branch->timezone)->format('H:i');
@@ -565,7 +577,6 @@ class TestoController extends Controller
             }
         }
 
-        $fields = $this->assignedFields($assignment);
         $measurementMethods = MeasurementMethod::where('active', true)->pluck('name', 'id');
         $rules = [];
         foreach ($fields as $field) {
@@ -576,12 +587,15 @@ class TestoController extends Controller
                 continue;
             }
             $rules['answers.'.$field['id']] = [
-                $field['type'] === 'checkbox'
+                $field['type'] === 'end'
+                    ? 'sometimes'
+                    : ($field['type'] === 'checkbox'
                     ? (! empty($field['required']) ? 'present' : 'sometimes')
-                    : (! empty($field['required']) ? 'required' : 'nullable'),
+                    : (! empty($field['required']) ? 'required' : 'nullable')),
                 ...match ($field['type']) {
                     'number', 'temperature' => ['numeric'],
                     'date' => ['date_format:Y-m-d'],
+                    'date_time', 'end' => ['date_format:Y-m-d H:i'],
                     'checkbox' => ['boolean'],
                     'select' => [Rule::in($field['options'] ?? [])],
                     'product' => ['string', 'max:160'],
@@ -693,7 +707,20 @@ class TestoController extends Controller
                     return ['id' => $record->id, 'user' => $record->user?->name, 'submitted_at' => $record->submitted_at, 'answers' => $recordAnswers, 'notes' => $recordNotes, 'answer_rows' => $rows];
                 })->values());
 
-                return ['id' => $form->id, 'title' => $form->pivot?->custom_title ?: $form->title, 'form_mode' => $form->metadata['form_mode'] ?? 'required', 'shifts' => $form->pivot ? $this->assignedShifts($form) : ($form->metadata['shifts'] ?? []), 'submission_history_by_shift' => $historyByShift, 'submissions_by_shift' => $entries->mapWithKeys(fn ($record) => [$record->shift ?: 'Belirtilmemiş' => ['user' => $record->user?->name, 'submitted_at' => $record->submitted_at, 'answers' => $record->answers, 'notes' => $record->notes ?? []]]) , 'submission' => $entry ? ['answers' => $answers, 'answer_rows' => $answerRows, 'submitted_at' => $entry->submitted_at, 'shift' => $entry->shift, 'user' => $entry->user?->name] : null];
+                $shifts = $form->pivot ? $this->assignedShifts($form) : ($form->metadata['shifts'] ?? []);
+                $endFieldIds = collect($this->assignedFields($form))->filter(fn (array $field) => ($field['type'] ?? null) === 'end')->pluck('id');
+                $firstShiftEntry = $entries->where('shift', '1. Vardiya')->sortByDesc('submitted_at')->first();
+                $isCarriedToSecondShift = $endFieldIds->isNotEmpty()
+                    && $firstShiftEntry !== null
+                    && $endFieldIds->every(function ($id) use ($firstShiftEntry) {
+                        $value = $firstShiftEntry->answers[$id] ?? null;
+                        return $value === null || trim((string) $value) === '';
+                    });
+                if ($isCarriedToSecondShift && ! in_array('2. Vardiya', $shifts, true)) {
+                    $shifts[] = '2. Vardiya';
+                }
+
+                return ['id' => $form->id, 'title' => $form->pivot?->custom_title ?: $form->title, 'form_mode' => $form->metadata['form_mode'] ?? 'required', 'shifts' => $shifts, 'submission_history_by_shift' => $historyByShift, 'submissions_by_shift' => $entries->mapWithKeys(fn ($record) => [$record->shift ?: 'Belirtilmemiş' => ['user' => $record->user?->name, 'submitted_at' => $record->submitted_at, 'answers' => $record->answers, 'notes' => $record->notes ?? []]]) , 'submission' => $entry ? ['answers' => $answers, 'answer_rows' => $answerRows, 'submitted_at' => $entry->submitted_at, 'shift' => $entry->shift, 'user' => $entry->user?->name] : null];
             })];
         });
 
@@ -818,7 +845,7 @@ class TestoController extends Controller
 
     private function validateFields(array $fields): array
     {
-        validator(['fields' => $fields], ['fields' => ['array', 'max:80'], 'fields.*.id' => ['required', 'alpha_dash', 'distinct'], 'fields.*.label' => ['required', 'string', 'max:500'], 'fields.*.type' => ['required', Rule::in(['text', 'number', 'temperature', 'date', 'checkbox', 'select', 'product'])], 'fields.*.required' => ['boolean'], 'fields.*.visible_if' => ['nullable', 'array'], 'fields.*.visible_if.field_id' => ['required_with:fields.*.visible_if', 'string', 'max:160'], 'fields.*.visible_if.equals' => ['present_with:fields.*.visible_if'], 'fields.*.help_text' => ['nullable', 'string', 'max:2000'], 'fields.*.unit' => ['nullable', 'string', 'max:24'], 'fields.*.options' => ['array', 'max:50'], 'fields.*.options.*' => ['string', 'max:160'], 'fields.*.measurement_method_ids' => ['sometimes', 'array', 'max:20'], 'fields.*.measurement_method_ids.*' => ['integer', 'distinct', 'exists:measurement_methods,id'], 'fields.*.min_entries' => ['nullable', 'integer', 'min:1', 'max:100'], 'fields.*.rules' => ['nullable', 'array', 'max:20'], 'fields.*.rules.*.name' => ['nullable', 'string', 'max:120'], 'fields.*.rules.*.operator' => ['required', Rule::in(['gt', 'gte', 'lt', 'lte', 'eq', 'neq', 'contains', 'not_contains', 'is_empty', 'not_empty'])], 'fields.*.rules.*.value' => ['nullable'], 'fields.*.rules.*.severity' => ['nullable', Rule::in(['info', 'warning', 'critical'])], 'fields.*.rules.*.action' => ['nullable', 'string', 'max:1000'], 'fields.*.corrective_action' => ['nullable', 'string', 'max:1000'], 'fields.*.warning_min' => ['nullable', 'numeric'], 'fields.*.warning_max' => ['nullable', 'numeric'], 'fields.*.alarm_min' => ['nullable', 'numeric'], 'fields.*.alarm_max' => ['nullable', 'numeric']])->validate();
+        validator(['fields' => $fields], ['fields' => ['array', 'max:80'], 'fields.*.id' => ['required', 'alpha_dash', 'distinct'], 'fields.*.label' => ['required', 'string', 'max:500'], 'fields.*.type' => ['required', Rule::in(['text', 'number', 'temperature', 'date', 'date_time', 'end', 'checkbox', 'select', 'product'])], 'fields.*.required' => ['boolean'], 'fields.*.visible_if' => ['nullable', 'array'], 'fields.*.visible_if.field_id' => ['required_with:fields.*.visible_if', 'string', 'max:160'], 'fields.*.visible_if.equals' => ['present_with:fields.*.visible_if'], 'fields.*.help_text' => ['nullable', 'string', 'max:2000'], 'fields.*.unit' => ['nullable', 'string', 'max:24'], 'fields.*.options' => ['array', 'max:50'], 'fields.*.options.*' => ['string', 'max:160'], 'fields.*.measurement_method_ids' => ['sometimes', 'array', 'max:20'], 'fields.*.measurement_method_ids.*' => ['integer', 'distinct', 'exists:measurement_methods,id'], 'fields.*.min_entries' => ['nullable', 'integer', 'min:1', 'max:100'], 'fields.*.rules' => ['nullable', 'array', 'max:20'], 'fields.*.rules.*.name' => ['nullable', 'string', 'max:120'], 'fields.*.rules.*.operator' => ['required', Rule::in(['gt', 'gte', 'lt', 'lte', 'eq', 'neq', 'contains', 'not_contains', 'is_empty', 'not_empty'])], 'fields.*.rules.*.value' => ['nullable'], 'fields.*.rules.*.severity' => ['nullable', Rule::in(['info', 'warning', 'critical'])], 'fields.*.rules.*.action' => ['nullable', 'string', 'max:1000'], 'fields.*.corrective_action' => ['nullable', 'string', 'max:1000'], 'fields.*.warning_min' => ['nullable', 'numeric'], 'fields.*.warning_max' => ['nullable', 'numeric'], 'fields.*.alarm_min' => ['nullable', 'numeric'], 'fields.*.alarm_max' => ['nullable', 'numeric']])->validate();
         foreach ($fields as $field) {
             if (isset($field['warning_min'], $field['warning_max']) && $field['warning_min'] > $field['warning_max']) {
                 throw \Illuminate\Validation\ValidationException::withMessages(['fields' => 'Alt sınır üst sınırdan büyük olamaz.']);
