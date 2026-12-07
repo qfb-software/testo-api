@@ -626,7 +626,7 @@ class TestoController extends Controller
 
     public function reports(Request $request)
     {
-        $data = $request->validate(['date' => ['required', 'date_format:Y-m-d'], 'branch_id' => ['nullable', 'exists:branches,id']]);
+        $data = $request->validate(['date' => ['required', 'date_format:Y-m-d'], 'branch_id' => ['nullable', 'exists:branches,id'], 'shift' => ['nullable', 'in:1. Vardiya,2. Vardiya']]);
         $query = Branch::with(['forms' => fn ($q) => $q->where('type', 'form')->where('form_nodes.active', true)->orderBy('branch_forms.position')])->where('active', true)->orderBy('name');
         if (! $request->user()->isAdmin()) {
             $query->whereIn('id', $request->user()->branches()->select('branches.id'));
@@ -675,8 +675,35 @@ class TestoController extends Controller
 
     public function reportPdf(Request $request)
     {
-        $data = $request->validate(['date' => ['required', 'date_format:Y-m-d'], 'branch_id' => ['nullable', 'exists:branches,id']]);
+        $data = $request->validate(['date' => ['required', 'date_format:Y-m-d'], 'branch_id' => ['nullable', 'exists:branches,id'], 'shift' => ['nullable', 'in:1. Vardiya,2. Vardiya']]);
         $payload = $this->reports($request)->getData(true);
+        $shift = $data['shift'] ?? null;
+        if ($shift !== null) {
+            $payload['branches'] = collect($payload['branches'])->map(function (array $branch) use ($shift): array {
+                $branch['forms'] = collect($branch['forms'])->filter(function (array $form) use ($shift): bool {
+                    $assignedShifts = $form['shifts'] ?? [];
+                    return $assignedShifts === [] || in_array($shift, $assignedShifts, true);
+                })->map(function (array $form) use ($shift): array {
+                    $submission = $form['submissions_by_shift'][$shift] ?? null;
+                    if ($submission !== null) {
+                        $form['submission'] = $submission;
+                        $form['submission']['shift'] = $shift;
+                        $form['submission']['answer_rows'] = collect($form['submission']['answer_rows'] ?? [])->map(function (array $answer) use ($submission): array {
+                            $id = $answer['id'];
+                            $answer['value'] = $submission['answers'][$id] ?? null;
+                            $answer['note'] = $submission['notes'][$id] ?? null;
+                            $answer['measurement_method'] = $submission['answers']['__measurement_methods'][$id] ?? null;
+                            return $answer;
+                        })->values()->all();
+                    } else {
+                        $form['submission'] = null;
+                    }
+                    return $form;
+                })->filter(fn (array $form): bool => ($form['form_mode'] ?? 'required') !== 'optional' || $form['submission'] !== null)->values()->all();
+                return $branch;
+            })->all();
+        }
+        $payload['shift'] = $shift;
 
         return Pdf::loadView('reports.daily', $payload)->setPaper('a4', 'landscape')->download('testo-gunluk-rapor-'.$data['date'].'.pdf');
     }
