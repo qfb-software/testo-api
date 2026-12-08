@@ -8,6 +8,7 @@ use App\Models\User;
 use Database\Seeders\TestoBranchAssignmentsSeeder;
 use Database\Seeders\TestoCatalogSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Tests\TestCase;
 
 class TabletBranchFormTest extends TestCase
@@ -98,15 +99,86 @@ class TabletBranchFormTest extends TestCase
         $reportUrl = '/api/reports?date='.now($branch->timezone)->toDateString().'&branch_id='.$branch->id;
         $this->getJson($reportUrl)->assertOk()->assertJsonPath('branches.0.forms.0.shifts.1', '2. Vardiya');
 
-        $this->postJson($endpoint, ['shift' => '2. Vardiya', 'answers' => ['started_at' => '2026-12-07 14:00']])
+        $carryId = \App\Models\DailySubmission::where('form_node_id', $form->id)->value('id');
+        $this->postJson($endpoint, ['shift' => '2. Vardiya', 'carry_submission_id' => $carryId, 'answers' => ['started_at' => '2026-12-07 14:00']])
             ->assertCreated();
-        $this->postJson($endpoint, ['shift' => '2. Vardiya', 'repeat' => true, 'answers' => ['started_at' => '2026-12-07 14:00', 'ended_at' => '2026-12-07 18:00']])
+        $this->postJson($endpoint, ['shift' => '2. Vardiya', 'carry_submission_id' => $carryId, 'repeat' => true, 'answers' => ['started_at' => '2026-12-07 14:00', 'ended_at' => '2026-12-07 18:00']])
             ->assertCreated();
         $closedForm = FormNode::create(['type' => 'form', 'title' => 'Kapanmış vardiya formu', 'fields' => $fields, 'metadata' => ['form_mode' => 'required'], 'active' => true]);
         $branch->forms()->attach($closedForm->id, ['custom_fields' => json_encode($fields), 'shifts' => json_encode(['1. Vardiya'])]);
         $closedEndpoint = "/api/tablet/branches/{$branch->id}/forms/{$closedForm->id}/submit";
         $this->postJson($closedEndpoint, ['shift' => '1. Vardiya', 'answers' => ['started_at' => '2026-12-07 08:30', 'ended_at' => '2026-12-07 11:30']])->assertCreated();
         $this->postJson($closedEndpoint, ['shift' => '2. Vardiya', 'answers' => ['started_at' => '2026-12-07 14:00']])->assertUnprocessable();
+    }
+
+    public function test_all_open_end_submissions_carry_to_next_day_and_can_be_closed_independently(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-07 10:00:00', 'Europe/Istanbul'));
+        try {
+            $user = User::factory()->create(['role' => 'branch_user']);
+            $branch = Branch::create(['name' => 'Çözündürme taşıma testi', 'timezone' => 'Europe/Istanbul']);
+            $user->branches()->attach($branch->id);
+            $fields = [
+                ['id' => 'product', 'label' => 'Ürün', 'type' => 'text', 'required' => true],
+                ['id' => 'started_at', 'label' => 'Başlangıç', 'type' => 'date_time', 'required' => true],
+                ['id' => 'ended_at', 'label' => 'Bitiş', 'type' => 'end', 'required' => true],
+            ];
+            $form = FormNode::create(['type' => 'form', 'title' => 'Çözündürme', 'fields' => $fields, 'metadata' => ['form_mode' => 'required'], 'active' => true]);
+            $branch->forms()->attach($form->id, ['custom_fields' => json_encode($fields), 'shifts' => json_encode(['1. Vardiya'])]);
+            $endpoint = "/api/tablet/branches/{$branch->id}/forms/{$form->id}/submit";
+
+            $this->actingAs($user, 'sanctum')
+                ->postJson($endpoint, ['shift' => '1. Vardiya', 'repeat' => true, 'answers' => ['product' => 'Tavuk', 'started_at' => '2026-12-07 08:30']])->assertCreated();
+            $this->postJson($endpoint, ['shift' => '1. Vardiya', 'repeat' => true, 'answers' => ['product' => 'Balık', 'started_at' => '2026-12-07 09:00']])->assertCreated();
+            $ids = \App\Models\DailySubmission::where('form_node_id', $form->id)->orderBy('id')->pluck('id')->all();
+            $this->assertCount(2, $ids);
+
+            Carbon::setTestNow(Carbon::parse('2026-12-08 08:00:00', 'Europe/Istanbul'));
+            $this->getJson("/api/tablet/branches/{$branch->id}/forms")
+                ->assertOk()
+                ->assertJsonCount(2, 'forms.0.submissions')
+                ->assertJsonPath('forms.0.metadata.shifts.1', '2. Vardiya');
+
+            $this->postJson($endpoint, [
+                'shift' => '1. Vardiya', 'repeat' => true, 'carry_submission_id' => $ids[0],
+                'answers' => ['product' => 'Tavuk', 'started_at' => '2026-12-07 08:30', 'ended_at' => '2026-12-08 10:00'],
+            ])->assertCreated();
+
+            $this->getJson("/api/tablet/branches/{$branch->id}/forms")
+                ->assertOk()
+                ->assertJsonCount(2, 'forms.0.submissions')
+                ->assertJsonPath('forms.0.submissions.0.id', $ids[0])
+                ->assertJsonPath('forms.0.submissions.0.answers.ended_at', '2026-12-08 10:00')
+                ->assertJsonPath('forms.0.submissions.1.id', $ids[1]);
+
+            $this->postJson($endpoint, [
+                'shift' => '2. Vardiya', 'repeat' => true, 'carry_submission_id' => $ids[1],
+                'answers' => ['product' => 'Balık', 'started_at' => '2026-12-07 09:00', 'ended_at' => '2026-12-08 11:00'],
+            ])->assertCreated();
+            $this->postJson($endpoint, [
+                'shift' => '2. Vardiya', 'repeat' => true, 'carry_submission_id' => $ids[0],
+                'answers' => ['product' => 'Tavuk', 'started_at' => '2026-12-07 08:30', 'ended_at' => '2026-12-08 10:00'],
+            ])->assertUnprocessable();
+
+            $this->assertDatabaseCount('daily_submissions', 2);
+            $first = \App\Models\DailySubmission::findOrFail($ids[0]);
+            $second = \App\Models\DailySubmission::findOrFail($ids[1]);
+            $this->assertSame('2026-12-08', $first->submission_date->toDateString());
+            $this->assertSame('2026-12-08', $second->submission_date->toDateString());
+            $this->assertSame('1. Vardiya', $first->shift);
+            $this->assertSame('2. Vardiya', $second->shift);
+            $this->getJson("/api/tablet/branches/{$branch->id}/forms")
+                ->assertOk()
+                ->assertJsonCount(2, 'forms.0.submissions')
+                ->assertJsonPath('forms.0.completed_shifts.0', '1. Vardiya')
+                ->assertJsonPath('forms.0.completed_shifts.1', '2. Vardiya');
+            $report = $this->getJson('/api/reports?date=2026-12-08&branch_id='.$branch->id)->assertOk();
+            $history = $report->json('branches.0.forms.0.submission_history_by_shift');
+            $this->assertSame('Tavuk', $history['1. Vardiya'][0]['answers']['product']);
+            $this->assertSame('Balık', $history['2. Vardiya'][0]['answers']['product']);
+        } finally {
+            Carbon::setTestNow();
+        }
     }
 
     public function test_submit_validates_and_saves_the_branch_override_questions(): void

@@ -502,11 +502,11 @@ class TestoController extends Controller
         $today = now($branch->timezone)->toDateString();
         $forms = $branch->forms()->with('parent')->where('type', 'form')->where('form_nodes.active', true)->orderBy('branch_forms.position')->get()
             ->filter(fn (FormNode $form) => $this->isPublishedForDate($form, $today));
-        $submitted = DailySubmission::with('user:id,name')->where('branch_id', $branch->id)->whereDate('submission_date', $today)->orderBy('submitted_at')->orderBy('id')->get(['id', 'form_node_id', 'user_id', 'shift', 'answers', 'notes', 'submitted_at'])->groupBy('form_node_id');
+        $submitted = DailySubmission::with('user:id,name')->where('branch_id', $branch->id)->whereDate('submission_date', $today)->orderBy('submitted_at')->orderBy('id')->get(['id', 'form_node_id', 'user_id', 'shift', 'answers', 'notes', 'submitted_at', 'submission_date'])->groupBy('form_node_id');
         $products = Product::where('active', true)->orderBy('category')->orderBy('name')->pluck('name')->values()->all();
 
         $measurementMethods = MeasurementMethod::where('active', true)->pluck('name', 'id');
-        return response()->json(['branch' => $branch->only('id', 'name', 'timezone'), 'date' => $today, 'forms' => $forms->map(function (FormNode $form) use ($submitted, $products, $measurementMethods) {
+        return response()->json(['branch' => $branch->only('id', 'name', 'timezone'), 'date' => $today, 'forms' => $forms->map(function (FormNode $form) use ($branch, $today, $submitted, $products, $measurementMethods) {
             $entries = $submitted->get($form->id) ?? collect();
             $fields = collect($this->assignedFields($form))->map(function ($field) use ($products, $measurementMethods) {
                 if (($field['type'] ?? null) === 'product') $field['options'] = $products;
@@ -516,11 +516,32 @@ class TestoController extends Controller
             })->values();
             $shifts = $this->assignedShifts($form);
             $endFieldIds = $fields->filter(fn (array $field) => ($field['type'] ?? null) === 'end')->pluck('id');
-            $carryStarted = $endFieldIds->isNotEmpty() && $entries->contains(fn (DailySubmission $entry) => $entry->shift === '1. Vardiya');
-            if ($carryStarted && ! in_array('2. Vardiya', $shifts, true)) {
-                $shifts[] = '2. Vardiya';
+            // Keep every unfinished thawing record visible after midnight.
+            if ($endFieldIds->isNotEmpty()) {
+                $openCarryEntries = DailySubmission::with('user:id,name')
+                    ->where('branch_id', $branch->id)
+                    ->where('form_node_id', $form->id)
+                    ->whereIn('shift', ['1. Vardiya', '2. Vardiya'])
+                    ->get(['id', 'form_node_id', 'user_id', 'shift', 'answers', 'notes', 'submitted_at', 'submission_date'])
+                    ->filter(fn (DailySubmission $entry) => $endFieldIds->contains(function ($fieldId) use ($entry): bool {
+                        $value = $entry->answers[$fieldId] ?? null;
+                        return $value === null || trim((string) $value) === '';
+                    }));
+                foreach ($openCarryEntries as $carryEntry) {
+                    if (! $entries->contains(fn (DailySubmission $entry) => $entry->id === $carryEntry->id)) {
+                        $entries->push($carryEntry);
+                    }
+                }
             }
-            $carryCompleted = $carryStarted && $entries->contains(function (DailySubmission $entry) use ($endFieldIds): bool {
+            $carryStarted = $endFieldIds->isNotEmpty() && $entries->contains(fn (DailySubmission $entry) => in_array($entry->shift, ['1. Vardiya', '2. Vardiya'], true));
+            if ($carryStarted) {
+                $shifts = array_values(array_unique([...$shifts, '1. Vardiya', '2. Vardiya']));
+            }
+            $hasOpenCarry = $entries->contains(fn (DailySubmission $entry) => $endFieldIds->isNotEmpty() && $endFieldIds->contains(function ($fieldId) use ($entry): bool {
+                $value = $entry->answers[$fieldId] ?? null;
+                return $value === null || trim((string) $value) === '';
+            }));
+            $carryCompleted = $carryStarted && ! $hasOpenCarry && $entries->contains(function (DailySubmission $entry) use ($endFieldIds): bool {
                 if (! in_array($entry->shift, ['1. Vardiya', '2. Vardiya'], true)) return false;
                 return $endFieldIds->every(function ($fieldId) use ($entry): bool {
                     $value = $entry->answers[$fieldId] ?? null;
@@ -565,22 +586,23 @@ class TestoController extends Controller
         abort_unless($form->type === 'form' && $form->active && $this->isPublishedForDate($form, $today), 404);
         $assignment = $branch->forms()->whereKey($form->id)->first();
         abort_unless($assignment !== null, 404);
-        $data = $request->validate(['answers' => ['required', 'array'], 'shift' => ['nullable', 'string', 'max:80'], 'repeat' => ['sometimes', 'boolean'], 'notes' => ['sometimes', 'array'], 'notes.*' => ['nullable', 'string', 'max:2000'], 'measurement_methods' => ['sometimes', 'array'], 'measurement_methods.*' => ['nullable', 'string', 'max:160']]);
+        $data = $request->validate(['answers' => ['required', 'array'], 'shift' => ['nullable', 'string', 'max:80'], 'repeat' => ['sometimes', 'boolean'], 'carry_submission_id' => ['nullable', 'integer'], 'notes' => ['sometimes', 'array'], 'notes.*' => ['nullable', 'string', 'max:2000'], 'measurement_methods' => ['sometimes', 'array'], 'measurement_methods.*' => ['nullable', 'string', 'max:160']]);
         $shift = $data['shift'] ?? '';
         $allowRepeat = (bool) ($data['repeat'] ?? false);
         $isOptional = ($assignment->metadata['form_mode'] ?? 'required') === 'optional';
         $allowedShifts = $this->assignedShifts($assignment);
         $fields = $this->assignedFields($assignment);
         $endFields = collect($fields)->filter(fn ($field) => ($field['type'] ?? null) === 'end')->pluck('id')->all();
-        $previousShiftSubmission = $shift === '2. Vardiya' && $endFields
-            ? DailySubmission::where('branch_id', $branch->id)->where('form_node_id', $form->id)->whereDate('submission_date', $today)->whereIn('shift', ['1. Vardiya', '2. Vardiya'])->latest('submitted_at')->first()
+        $carrySubmissionId = $data['carry_submission_id'] ?? null;
+        $carrySource = $carrySubmissionId && $endFields
+            ? DailySubmission::where('id', $carrySubmissionId)->where('branch_id', $branch->id)->where('form_node_id', $form->id)->first()
             : null;
-        $hasOpenPreviousShift = $previousShiftSubmission !== null && collect($endFields)->every(function ($fieldId) use ($previousShiftSubmission) {
-            $value = $previousShiftSubmission->answers[$fieldId] ?? null;
+        $hasOpenPreviousShift = $carrySource !== null && collect($endFields)->contains(function ($fieldId) use ($carrySource) {
+            $value = $carrySource->answers[$fieldId] ?? null;
             return $value === null || trim((string) $value) === '';
         });
-        if ($previousShiftSubmission !== null && ! $hasOpenPreviousShift) {
-            return response()->json(['message' => 'Bu form bitiş zamanı girilerek kapatılmış.'], 422);
+        if ($carrySubmissionId && ! $hasOpenPreviousShift) {
+            return response()->json(['message' => 'Devam edilecek açık çözündürme kaydı bulunamadı.'], 422);
         }
         if ($allowedShifts && ! in_array($shift, $allowedShifts, true) && ! $hasOpenPreviousShift) return response()->json(['message' => 'Bu form için geçerli bir vardiya seçin.'], 422);
         if ($shift && isset(($branch->shift_schedule ?? [])[$shift])) {
@@ -612,7 +634,8 @@ class TestoController extends Controller
                 ...match ($field['type']) {
                     'number', 'temperature' => ['numeric'],
                     'date' => ['date_format:Y-m-d'],
-                    'date_time', 'end' => ['date_format:Y-m-d H:i'],
+                    'date_time' => ['date_format:Y-m-d H:i'],
+                    'end' => ['nullable', 'date_format:Y-m-d H:i'],
                     'checkbox' => ['boolean'],
                     'select' => [Rule::in($field['options'] ?? [])],
                     'product' => ['string', 'max:160'],
@@ -631,10 +654,35 @@ class TestoController extends Controller
         $visibleIds = collect($fields)->filter(fn ($field) => $this->fieldIsVisible($field, $fields, $data['answers'] ?? []))->pluck('id')->all();
         $notes = array_filter(array_intersect_key($data['notes'] ?? [], array_flip($visibleIds)), fn ($value) => is_string($value) && trim($value) !== '');
         try {
-            $submission = DB::transaction(function () use ($branch, $form, $request, $today, $shift, $isOptional, $allowRepeat, $validated, $notes) {
+            $submission = DB::transaction(function () use ($branch, $form, $request, $today, $shift, $isOptional, $allowRepeat, $carrySubmissionId, $validated, $notes, $data, $endFields) {
                 // Serialize submissions per branch so required-form duplicate
                 // protection remains reliable now that optional forms can repeat.
                 Branch::whereKey($branch->id)->lockForUpdate()->firstOrFail();
+                if ($carrySubmissionId) {
+                    $carry = DailySubmission::whereKey($carrySubmissionId)
+                        ->where('branch_id', $branch->id)
+                        ->where('form_node_id', $form->id)
+                        ->lockForUpdate()->first();
+                    if (! $carry) return null;
+                    $stillOpen = collect($endFields)->contains(function ($fieldId) use ($carry): bool {
+                        $value = $carry->answers[$fieldId] ?? null;
+                        return $value === null || trim((string) $value) === '';
+                    });
+                    if (! $stillOpen) return false;
+                    $mergedAnswers = array_merge($carry->answers ?? [], $validated['answers']);
+                    if (isset($data['measurement_methods'])) {
+                        $mergedAnswers['__measurement_methods'] = array_merge($carry->answers['__measurement_methods'] ?? [], $data['measurement_methods']);
+                    }
+                    $carry->update([
+                        'user_id' => $request->user()->id,
+                        'submission_date' => $today,
+                        'shift' => $shift,
+                        'answers' => $mergedAnswers,
+                        'notes' => array_merge($carry->notes ?? [], $notes),
+                        'submitted_at' => now($branch->timezone),
+                    ]);
+                    return $carry->fresh();
+                }
                 if (! $isOptional && ! $allowRepeat && DailySubmission::where('branch_id', $branch->id)
                     ->where('form_node_id', $form->id)
                     ->whereDate('submission_date', $today)
@@ -654,6 +702,9 @@ class TestoController extends Controller
                     'submitted_at' => now($branch->timezone),
                 ]);
             });
+            if ($submission === false) {
+                return response()->json(['message' => 'Bu çözündürme kaydı başka bir işlemde kapatılmış. Listeyi yenileyin.'], 409);
+            }
             if (! $submission) {
                 return response()->json(['message' => 'Bu zorunlu form bu vardiyada bugün zaten gönderilmiş.'], 409);
             }
