@@ -321,7 +321,7 @@ class TestoController extends Controller
                 'fields' => $form->pivot->custom_fields ? json_decode($form->pivot->custom_fields, true) : $form->fields,
                 'position' => $form->pivot->position,
                 'shifts' => $form->pivot->shifts ? json_decode($form->pivot->shifts, true) : ($form->metadata['shifts'] ?? []),
-                'category' => $form->pivot->category ?: ($form->metadata['tablet_group'] ?? $form->metadata['category'] ?? $form->parent?->title ?? 'Kategorisiz formlar'),
+                'category' => $form->pivot->category ?: ($form->metadata['category'] ?? $form->metadata['tablet_group'] ?? $form->parent?->title ?? 'Kategorisiz formlar'),
             ]]),
         ]);
     }
@@ -358,7 +358,7 @@ class TestoController extends Controller
                     continue;
                 }
 
-                $category = $sourceForm->pivot->category ?: ($sourceForm->metadata['tablet_group'] ?? $sourceForm->metadata['category'] ?? $sourceForm->parent?->title ?? 'Kategorisiz formlar');
+                $category = $sourceForm->pivot->category ?: ($sourceForm->metadata['category'] ?? $sourceForm->metadata['tablet_group'] ?? $sourceForm->parent?->title ?? 'Kategorisiz formlar');
                 $fields = $this->assignedFields($sourceForm);
                 $metadata = $sourceForm->metadata ?? [];
                 $metadata['branch_scoped'] = true;
@@ -553,12 +553,17 @@ class TestoController extends Controller
                 $completedShifts = array_values(array_unique([...$completedShifts, '1. Vardiya', '2. Vardiya']));
             }
 
+            // The branch assignment owns the effective tablet category. Older
+            // forms can still carry a stale tablet_group in their metadata.
+            $category = $form->pivot->category ?: ($form->metadata['category'] ?? $form->parent?->title ?? 'Genel');
+
             return $form->only('id', 'parent_id', 'position') + [
                 'title' => $form->pivot->custom_title ?: $form->title,
+                'category' => $category,
                 'fields' => $fields,
                 'metadata' => array_merge($form->metadata ?? [], [
                     'shifts' => $shifts,
-                    'category' => $form->pivot->category ?: ($form->metadata['category'] ?? $form->parent?->title ?? 'Genel'),
+                    'category' => $category,
                 ]),
                 'folder' => $form->parent?->title,
                 'completed' => $entries->isNotEmpty(),
@@ -603,6 +608,23 @@ class TestoController extends Controller
         });
         if ($carrySubmissionId && ! $hasOpenPreviousShift) {
             return response()->json(['message' => 'Devam edilecek açık çözündürme kaydı bulunamadı.'], 422);
+        }
+        // A tablet may still have yesterday's selected shift when an open
+        // carry record is continued today. Attribute its completion to the
+        // shift that is actually active now, rather than rejecting it because
+        // the stale client selection is outside its hours.
+        if ($hasOpenPreviousShift && ! empty($branch->shift_schedule)) {
+            $now = now($branch->timezone);
+            $activeShift = collect($branch->shift_schedule)->filter(function (array $hours) use ($now): bool {
+                $clock = $now->format('H:i');
+                return $hours['start'] < $hours['end']
+                    ? ($clock >= $hours['start'] && $clock < $hours['end'])
+                    : ($clock >= $hours['start'] || $clock < $hours['end']);
+            })->keys()->first();
+            if ($activeShift === null) {
+                return response()->json(['message' => 'Şu anda açık bir vardiya olmadığı için çözündürme kaydı kapatılamadı.'], 422);
+            }
+            $shift = (string) $activeShift;
         }
         if ($allowedShifts && ! in_array($shift, $allowedShifts, true) && ! $hasOpenPreviousShift) return response()->json(['message' => 'Bu form için geçerli bir vardiya seçin.'], 422);
         if ($shift && isset(($branch->shift_schedule ?? [])[$shift])) {

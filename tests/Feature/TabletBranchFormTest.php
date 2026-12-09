@@ -181,6 +181,47 @@ class TabletBranchFormTest extends TestCase
         }
     }
 
+    public function test_open_carry_submission_uses_the_current_shift_when_client_keeps_a_stale_shift_selected(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-07 10:00:00', 'Europe/Istanbul'));
+        try {
+            $user = User::factory()->create(['role' => 'branch_user']);
+            $branch = Branch::create([
+                'name' => 'Eski vardiya seçimi testi',
+                'timezone' => 'Europe/Istanbul',
+                'shift_schedule' => [
+                    '1. Vardiya' => ['start' => '08:00', 'end' => '16:00'],
+                    '2. Vardiya' => ['start' => '16:00', 'end' => '00:00'],
+                ],
+            ]);
+            $user->branches()->attach($branch->id);
+            $fields = [
+                ['id' => 'product', 'label' => 'Ürün', 'type' => 'text', 'required' => true],
+                ['id' => 'ended_at', 'label' => 'Bitiş', 'type' => 'end', 'required' => true],
+            ];
+            $form = FormNode::create(['type' => 'form', 'title' => 'Çözündürme', 'fields' => $fields, 'metadata' => ['form_mode' => 'required'], 'active' => true]);
+            $branch->forms()->attach($form->id, ['custom_fields' => json_encode($fields), 'shifts' => json_encode(['1. Vardiya'])]);
+            $endpoint = "/api/tablet/branches/{$branch->id}/forms/{$form->id}/submit";
+
+            $this->actingAs($user, 'sanctum')
+                ->postJson($endpoint, ['shift' => '1. Vardiya', 'answers' => ['product' => 'Tavuk']])
+                ->assertCreated();
+            $submission = \App\Models\DailySubmission::where('form_node_id', $form->id)->firstOrFail();
+
+            Carbon::setTestNow(Carbon::parse('2026-12-08 17:00:00', 'Europe/Istanbul'));
+            $this->postJson($endpoint, [
+                'shift' => '1. Vardiya', // stale selection retained by the tablet
+                'carry_submission_id' => $submission->id,
+                'answers' => ['product' => 'Tavuk', 'ended_at' => '2026-12-08 17:00'],
+            ])->assertCreated();
+
+            $this->assertSame('2. Vardiya', $submission->fresh()->shift);
+            $this->assertSame('2026-12-08', $submission->fresh()->submission_date->toDateString());
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
     public function test_submit_validates_and_saves_the_branch_override_questions(): void
     {
         [$user, $branch, $form] = $this->makeAssignedForm();
@@ -404,7 +445,7 @@ class TabletBranchFormTest extends TestCase
         $fields = [['id' => 'check', 'label' => 'Kontrol sorusu', 'type' => 'checkbox', 'required' => true]];
         $form = FormNode::create([
             'type' => 'form', 'title' => 'Kontrol', 'fields' => $fields,
-            'metadata' => ['category' => 'Genel', 'version_status' => 'approved', 'valid_from' => now()->toDateString()], 'active' => true,
+            'metadata' => ['category' => 'Genel', 'tablet_group' => 'Eski kategori', 'version_status' => 'approved', 'valid_from' => now()->toDateString()], 'active' => true,
         ]);
         $source->forms()->attach($form->id, ['custom_title' => 'Kaynak form', 'custom_fields' => json_encode($fields), 'shifts' => json_encode(['1. Vardiya'])]);
         $target->forms()->attach($form->id);
@@ -429,8 +470,14 @@ class TabletBranchFormTest extends TestCase
         $this->postJson("/api/admin/branches/{$source->id}/copy-forms", ['target_branch_id' => $target->id])
             ->assertOk()->assertJsonPath('copied', 0)->assertJsonPath('skipped', 1);
         $this->assertDatabaseCount('form_nodes', 2);
-        $this->getJson("/api/tablet/branches/{$source->id}/forms")->assertJsonPath('forms.0.metadata.category', 'Açılış');
-        $this->getJson("/api/tablet/branches/{$target->id}/forms")->assertJsonPath('forms.1.metadata.category', 'Açılış');
+        $this->getJson("/api/tablet/branches/{$source->id}/forms")
+            ->assertJsonPath('forms.0.category', 'Açılış')
+            ->assertJsonPath('forms.0.metadata.category', 'Açılış')
+            ->assertJsonPath('forms.0.metadata.tablet_group', 'Eski kategori')
+            ->assertJsonPath('forms.0.fields.0.label', 'Kontrol sorusu');
+        $this->getJson("/api/tablet/branches/{$target->id}/forms")
+            ->assertJsonPath('forms.1.category', 'Açılış')
+            ->assertJsonPath('forms.1.metadata.category', 'Açılış');
     }
 
     public function test_hidden_conditional_required_question_does_not_block_submission(): void
