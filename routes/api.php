@@ -1,22 +1,24 @@
 <?php
 
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\TestoController;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Route;
+use Laravel\Sanctum\PersonalAccessToken;
 
 Route::post('/login', [TestoController::class, 'login'])->middleware('throttle:10,1');
 Route::post('/mobile/login', [TestoController::class, 'mobileLogin'])->middleware('throttle:10,1');
 Route::middleware('auth:sanctum')->group(function (): void {
     Route::post('/logout', function (Request $request) {
         $accessToken = $request->user()->currentAccessToken();
-        if ($accessToken instanceof \Laravel\Sanctum\PersonalAccessToken) {
+        if ($accessToken instanceof PersonalAccessToken) {
             $accessToken->delete();
         } else {
             Auth::guard('web')->logout();
             $request->session()->invalidate();
             $request->session()->regenerateToken();
         }
+
         return response()->json(['ok' => true]);
     });
     Route::get('/me', fn (Request $request) => $request->user()->only('id', 'name', 'email', 'role'));
@@ -51,6 +53,7 @@ Route::middleware('auth:sanctum')->group(function (): void {
         Route::put('/branches/{branch}/forms', [TestoController::class, 'assignForms']);
         Route::post('/branches/{branch}/forms', [TestoController::class, 'createBranchForm']);
         Route::post('/branches/{branch}/copy-forms', [TestoController::class, 'copyBranchForms']);
+        Route::post('/branches/{branch}/forms/{form}/copy', [TestoController::class, 'copyBranchForm']);
         Route::put('/branches/{branch}/forms/{form}/shifts', [TestoController::class, 'updateAssignedShifts']);
         Route::put('/branches/{branch}/forms/{form}/category', [TestoController::class, 'updateAssignedCategory']);
         Route::put('/branches/{branch}/forms/{form}', [TestoController::class, 'updateBranchForm']);

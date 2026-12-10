@@ -6,8 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\Branch;
 use App\Models\DailySubmission;
 use App\Models\FormNode;
-use App\Models\Product;
 use App\Models\MeasurementMethod;
+use App\Models\Product;
 use App\Models\TrainingDocument;
 use App\Models\User;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class TestoController extends Controller
 {
@@ -101,6 +102,7 @@ class TestoController extends Controller
     public function createProduct(Request $request)
     {
         $data = $request->validate(['name' => ['required', 'string', 'max:160', 'unique:products,name'], 'category' => ['nullable', 'string', 'max:120'], 'active' => ['sometimes', 'boolean']]);
+
         return Product::create($data)->refresh();
     }
 
@@ -108,12 +110,14 @@ class TestoController extends Controller
     {
         $data = $request->validate(['name' => ['sometimes', 'required', 'string', 'max:160', Rule::unique('products', 'name')->ignore($product->id)], 'category' => ['sometimes', 'nullable', 'string', 'max:120'], 'active' => ['sometimes', 'boolean']]);
         $product->update($data);
+
         return $product->refresh();
     }
 
     public function deleteProduct(Product $product)
     {
         $product->delete();
+
         return response()->noContent();
     }
 
@@ -125,6 +129,7 @@ class TestoController extends Controller
     public function createMeasurementMethod(Request $request)
     {
         $data = $request->validate(['name' => ['required', 'string', 'max:160', 'unique:measurement_methods,name'], 'active' => ['sometimes', 'boolean']]);
+
         return MeasurementMethod::create($data)->refresh();
     }
 
@@ -132,6 +137,7 @@ class TestoController extends Controller
     {
         $data = $request->validate(['name' => ['sometimes', 'required', 'string', 'max:160', Rule::unique('measurement_methods', 'name')->ignore($measurementMethod->id)], 'active' => ['sometimes', 'boolean']]);
         $measurementMethod->update($data);
+
         return $measurementMethod->refresh();
     }
 
@@ -167,6 +173,7 @@ class TestoController extends Controller
                 $node->children()->update(['parent_id' => $node->parent_id]);
                 $node->delete();
             });
+
             return response()->noContent();
         }
         DB::transaction(function () use ($node) {
@@ -188,6 +195,7 @@ class TestoController extends Controller
         $metadata = $node->metadata ?? [];
         $metadata['form_mode'] = $data['form_mode'];
         $node->update(['metadata' => $metadata]);
+
         return response()->json(['form_mode' => $metadata['form_mode']]);
     }
 
@@ -249,11 +257,16 @@ class TestoController extends Controller
                     'fields' => $source->fields, 'metadata' => $metadata,
                     'position' => $source->position, 'active' => false,
                 ]);
-                foreach ($source->children as $child) $duplicate($child, $created->id);
+                foreach ($source->children as $child) {
+                    $duplicate($child, $created->id);
+                }
+
                 return $created;
             };
+
             return $duplicate($node, $node->parent_id, true);
         });
+
         return response()->json($copy, 201);
     }
 
@@ -343,6 +356,7 @@ class TestoController extends Controller
             $targetForms = $target->forms()->where('form_nodes.type', 'form')->get();
             $existingCopies = $targetForms->mapWithKeys(function (FormNode $form): array {
                 $metadata = $form->metadata ?? [];
+
                 return isset($metadata['copied_from_branch_id'], $metadata['copied_from_form_node_id'])
                     ? [$metadata['copied_from_branch_id'].':'.$metadata['copied_from_form_node_id'] => true]
                     : [];
@@ -355,6 +369,7 @@ class TestoController extends Controller
                 $copyKey = $branch->id.':'.$sourceForm->id;
                 if ($existingCopies->has($copyKey)) {
                     $skipped++;
+
                     continue;
                 }
 
@@ -391,6 +406,47 @@ class TestoController extends Controller
         });
 
         return response()->json($result);
+    }
+
+    public function copyBranchForm(Request $request, Branch $branch, FormNode $form)
+    {
+        $data = $request->validate(['target_branch_id' => ['required', 'integer', 'exists:branches,id']]);
+        abort_unless($form->type === 'form', 404);
+        $sourceForm = $branch->forms()->whereKey($form->id)->firstOrFail();
+        $target = Branch::findOrFail($data['target_branch_id']);
+
+        $copy = DB::transaction(function () use ($branch, $sourceForm, $target): FormNode {
+            $category = $sourceForm->pivot->category ?: ($sourceForm->metadata['category'] ?? $sourceForm->metadata['tablet_group'] ?? $sourceForm->parent?->title ?? 'Kategorisiz formlar');
+            $fields = $this->assignedFields($sourceForm);
+            $metadata = $sourceForm->metadata ?? [];
+            $metadata['branch_scoped'] = true;
+            $metadata['category'] = $category;
+            $metadata['copied_from_branch_id'] = $branch->id;
+            $metadata['copied_from_form_node_id'] = $sourceForm->id;
+            unset($metadata['shifts']);
+            $position = (int) $target->forms()->max('branch_forms.position') + 1;
+
+            $copy = FormNode::create([
+                'parent_id' => null,
+                'type' => 'form',
+                'title' => $sourceForm->pivot->custom_title ?: $sourceForm->title,
+                'fields' => $fields,
+                'metadata' => $metadata,
+                'position' => $position,
+                'active' => $sourceForm->active,
+            ]);
+            $target->forms()->attach($copy->id, [
+                'position' => $position,
+                'custom_title' => $copy->title,
+                'custom_fields' => json_encode($fields, JSON_UNESCAPED_UNICODE),
+                'shifts' => json_encode($this->assignedShifts($sourceForm)),
+                'category' => $category,
+            ]);
+
+            return $copy;
+        });
+
+        return response()->json($copy, 201);
     }
 
     public function createBranchForm(Request $request, Branch $branch)
@@ -469,6 +525,7 @@ class TestoController extends Controller
         abort_unless($form->type === 'form' && $branch->forms()->whereKey($form->id)->exists(), 404);
         $data = $request->validate(['shifts' => ['required', 'array', 'min:1', 'max:2'], 'shifts.*' => ['distinct', Rule::in(['1. Vardiya', '2. Vardiya'])]]);
         $branch->forms()->updateExistingPivot($form->id, ['shifts' => json_encode($data['shifts'])]);
+
         return response()->json(['shifts' => $data['shifts']]);
     }
 
@@ -477,6 +534,7 @@ class TestoController extends Controller
         abort_unless($form->type === 'form' && $branch->forms()->whereKey($form->id)->exists(), 404);
         $data = $request->validate(['category' => ['required', 'string', 'max:160']]);
         $branch->forms()->updateExistingPivot($form->id, ['category' => trim($data['category'])]);
+
         return response()->json(['category' => trim($data['category'])]);
     }
 
@@ -506,12 +564,18 @@ class TestoController extends Controller
         $products = Product::where('active', true)->orderBy('category')->orderBy('name')->pluck('name')->values()->all();
 
         $measurementMethods = MeasurementMethod::where('active', true)->pluck('name', 'id');
-        return response()->json(['branch' => $branch->only('id', 'name', 'timezone'), 'date' => $today, 'forms' => $forms->map(function (FormNode $form) use ($branch, $today, $submitted, $products, $measurementMethods) {
+
+        return response()->json(['branch' => $branch->only('id', 'name', 'timezone'), 'date' => $today, 'forms' => $forms->map(function (FormNode $form) use ($branch, $submitted, $products, $measurementMethods) {
             $entries = $submitted->get($form->id) ?? collect();
             $fields = collect($this->assignedFields($form))->map(function ($field) use ($products, $measurementMethods) {
-                if (($field['type'] ?? null) === 'product') $field['options'] = $products;
+                if (($field['type'] ?? null) === 'product') {
+                    $field['options'] = $products;
+                }
                 $methods = collect($field['measurement_method_ids'] ?? [])->map(fn ($id) => $measurementMethods[$id] ?? null)->filter()->values()->all();
-                if ($methods) $field['measurement_methods'] = $methods;
+                if ($methods) {
+                    $field['measurement_methods'] = $methods;
+                }
+
                 return $field;
             })->values();
             $shifts = $this->assignedShifts($form);
@@ -525,6 +589,7 @@ class TestoController extends Controller
                     ->get(['id', 'form_node_id', 'user_id', 'shift', 'answers', 'notes', 'submitted_at', 'submission_date'])
                     ->filter(fn (DailySubmission $entry) => $endFieldIds->contains(function ($fieldId) use ($entry): bool {
                         $value = $entry->answers[$fieldId] ?? null;
+
                         return $value === null || trim((string) $value) === '';
                     }));
                 foreach ($openCarryEntries as $carryEntry) {
@@ -539,12 +604,17 @@ class TestoController extends Controller
             }
             $hasOpenCarry = $entries->contains(fn (DailySubmission $entry) => $endFieldIds->isNotEmpty() && $endFieldIds->contains(function ($fieldId) use ($entry): bool {
                 $value = $entry->answers[$fieldId] ?? null;
+
                 return $value === null || trim((string) $value) === '';
             }));
             $carryCompleted = $carryStarted && ! $hasOpenCarry && $entries->contains(function (DailySubmission $entry) use ($endFieldIds): bool {
-                if (! in_array($entry->shift, ['1. Vardiya', '2. Vardiya'], true)) return false;
+                if (! in_array($entry->shift, ['1. Vardiya', '2. Vardiya'], true)) {
+                    return false;
+                }
+
                 return $endFieldIds->every(function ($fieldId) use ($entry): bool {
                     $value = $entry->answers[$fieldId] ?? null;
+
                     return $value !== null && trim((string) $value) !== '';
                 });
             });
@@ -604,6 +674,7 @@ class TestoController extends Controller
             : null;
         $hasOpenPreviousShift = $carrySource !== null && collect($endFields)->contains(function ($fieldId) use ($carrySource) {
             $value = $carrySource->answers[$fieldId] ?? null;
+
             return $value === null || trim((string) $value) === '';
         });
         if ($carrySubmissionId && ! $hasOpenPreviousShift) {
@@ -617,6 +688,7 @@ class TestoController extends Controller
             $now = now($branch->timezone);
             $activeShift = collect($branch->shift_schedule)->filter(function (array $hours) use ($now): bool {
                 $clock = $now->format('H:i');
+
                 return $hours['start'] < $hours['end']
                     ? ($clock >= $hours['start'] && $clock < $hours['end'])
                     : ($clock >= $hours['start'] || $clock < $hours['end']);
@@ -626,14 +698,19 @@ class TestoController extends Controller
             }
             $shift = (string) $activeShift;
         }
-        if ($allowedShifts && ! in_array($shift, $allowedShifts, true) && ! $hasOpenPreviousShift) return response()->json(['message' => 'Bu form için geçerli bir vardiya seçin.'], 422);
+        if ($allowedShifts && ! in_array($shift, $allowedShifts, true) && ! $hasOpenPreviousShift) {
+            return response()->json(['message' => 'Bu form için geçerli bir vardiya seçin.'], 422);
+        }
         if ($shift && isset(($branch->shift_schedule ?? [])[$shift])) {
             $hours = $branch->shift_schedule[$shift];
             $clock = now($branch->timezone)->format('H:i');
             $open = $hours['start'] < $hours['end'] ? ($clock >= $hours['start'] && $clock < $hours['end']) : ($clock >= $hours['start'] || $clock < $hours['end']);
             if (! $open) {
                 $next = now($branch->timezone)->setTimeFromTimeString($hours['start']);
-                if ($next->lessThanOrEqualTo(now($branch->timezone))) $next->addDay();
+                if ($next->lessThanOrEqualTo(now($branch->timezone))) {
+                    $next->addDay();
+                }
+
                 return response()->json(['message' => $shift.' henüz açık değil. Başlamasına '.$next->diffForHumans(now($branch->timezone), true).' kaldı.'], 422);
             }
         }
@@ -685,12 +762,17 @@ class TestoController extends Controller
                         ->where('branch_id', $branch->id)
                         ->where('form_node_id', $form->id)
                         ->lockForUpdate()->first();
-                    if (! $carry) return null;
+                    if (! $carry) {
+                        return null;
+                    }
                     $stillOpen = collect($endFields)->contains(function ($fieldId) use ($carry): bool {
                         $value = $carry->answers[$fieldId] ?? null;
+
                         return $value === null || trim((string) $value) === '';
                     });
-                    if (! $stillOpen) return false;
+                    if (! $stillOpen) {
+                        return false;
+                    }
                     $mergedAnswers = array_merge($carry->answers ?? [], $validated['answers']);
                     if (isset($data['measurement_methods'])) {
                         $mergedAnswers['__measurement_methods'] = array_merge($carry->answers['__measurement_methods'] ?? [], $data['measurement_methods']);
@@ -703,6 +785,7 @@ class TestoController extends Controller
                         'notes' => array_merge($carry->notes ?? [], $notes),
                         'submitted_at' => now($branch->timezone),
                     ]);
+
                     return $carry->fresh();
                 }
                 if (! $isOptional && ! $allowRepeat && DailySubmission::where('branch_id', $branch->id)
@@ -760,7 +843,7 @@ class TestoController extends Controller
                 $entry = $entries->last();
                 $answers = $entry?->answers ?? [];
                 $notes = $entry?->notes ?? [];
-        $answerRows = collect($this->assignedFields($form))->map(function (array $field) use ($answers, $notes): array {
+                $answerRows = collect($this->assignedFields($form))->map(function (array $field) use ($answers, $notes): array {
                     $id = $field['id'] ?? '';
 
                     return [
@@ -784,6 +867,7 @@ class TestoController extends Controller
                     $recordNotes = $record->notes ?? [];
                     $rows = collect($this->assignedFields($form))->map(function (array $field) use ($recordAnswers, $recordNotes): array {
                         $id = $field['id'] ?? '';
+
                         return [
                             'id' => $id, 'label' => $field['label'] ?? $id, 'unit' => $field['unit'] ?? null,
                             'warning_min' => $field['warning_min'] ?? null, 'warning_max' => $field['warning_max'] ?? null,
@@ -794,6 +878,7 @@ class TestoController extends Controller
                             'note' => $recordNotes[$id] ?? null,
                         ];
                     })->values();
+
                     return ['id' => $record->id, 'user' => $record->user?->name, 'submitted_at' => $record->submitted_at, 'answers' => $recordAnswers, 'notes' => $recordNotes, 'answer_rows' => $rows];
                 })->values());
 
@@ -804,13 +889,14 @@ class TestoController extends Controller
                     && $firstShiftEntry !== null
                     && $endFieldIds->every(function ($id) use ($firstShiftEntry) {
                         $value = $firstShiftEntry->answers[$id] ?? null;
+
                         return $value === null || trim((string) $value) === '';
                     });
                 if ($isCarriedToSecondShift && ! in_array('2. Vardiya', $shifts, true)) {
                     $shifts[] = '2. Vardiya';
                 }
 
-                return ['id' => $form->id, 'title' => $form->pivot?->custom_title ?: $form->title, 'form_mode' => $form->metadata['form_mode'] ?? 'required', 'shifts' => $shifts, 'submission_history_by_shift' => $historyByShift, 'submissions_by_shift' => $entries->mapWithKeys(fn ($record) => [$record->shift ?: 'Belirtilmemiş' => ['user' => $record->user?->name, 'submitted_at' => $record->submitted_at, 'answers' => $record->answers, 'notes' => $record->notes ?? []]]) , 'submission' => $entry ? ['answers' => $answers, 'answer_rows' => $answerRows, 'submitted_at' => $entry->submitted_at, 'shift' => $entry->shift, 'user' => $entry->user?->name] : null];
+                return ['id' => $form->id, 'title' => $form->pivot?->custom_title ?: $form->title, 'form_mode' => $form->metadata['form_mode'] ?? 'required', 'shifts' => $shifts, 'submission_history_by_shift' => $historyByShift, 'submissions_by_shift' => $entries->mapWithKeys(fn ($record) => [$record->shift ?: 'Belirtilmemiş' => ['user' => $record->user?->name, 'submitted_at' => $record->submitted_at, 'answers' => $record->answers, 'notes' => $record->notes ?? []]]), 'submission' => $entry ? ['answers' => $answers, 'answer_rows' => $answerRows, 'submitted_at' => $entry->submitted_at, 'shift' => $entry->shift, 'user' => $entry->user?->name] : null];
             })];
         });
 
@@ -826,6 +912,7 @@ class TestoController extends Controller
             $payload['branches'] = collect($payload['branches'])->map(function (array $branch) use ($shift): array {
                 $branch['forms'] = collect($branch['forms'])->filter(function (array $form) use ($shift): bool {
                     $assignedShifts = $form['shifts'] ?? [];
+
                     return $assignedShifts === [] || in_array($shift, $assignedShifts, true);
                 })->map(function (array $form) use ($shift): array {
                     $submission = $form['submissions_by_shift'][$shift] ?? null;
@@ -839,13 +926,16 @@ class TestoController extends Controller
                             $answer['value'] = $submission['answers'][$id] ?? null;
                             $answer['note'] = $submission['notes'][$id] ?? null;
                             $answer['measurement_method'] = $submission['answers']['__measurement_methods'][$id] ?? null;
+
                             return $answer;
                         })->values()->all();
                     } else {
                         $form['submission'] = null;
                     }
+
                     return $form;
                 })->filter(fn (array $form): bool => ($form['form_mode'] ?? 'required') !== 'optional' || $form['submission'] !== null)->values()->all();
+
                 return $branch;
             })->all();
         }
@@ -911,15 +1001,25 @@ class TestoController extends Controller
         ]);
         abort_if($data['role'] === 'super_admin' && $user->role !== 'super_admin', 403);
         abort_if($user->id === $request->user()->id && (! $data['active'] || $data['role'] !== $user->role), 422, 'Kendi hesabınızın rolünü veya aktif durumunu değiştiremezsiniz.');
-        if ($user->role === 'super_admin') $data['role'] = 'super_admin';
+        if ($user->role === 'super_admin') {
+            $data['role'] = 'super_admin';
+        }
         DB::transaction(function () use ($user, $data) {
-            $user->name = $data['name']; $user->email = $data['email']; $user->role = $data['role'];
-            $user->is_active = $data['active']; $user->notify_missing_forms = $data['notify_missing_forms'];
-            if (! empty($data['password'])) $user->password = $data['password'];
+            $user->name = $data['name'];
+            $user->email = $data['email'];
+            $user->role = $data['role'];
+            $user->is_active = $data['active'];
+            $user->notify_missing_forms = $data['notify_missing_forms'];
+            if (! empty($data['password'])) {
+                $user->password = $data['password'];
+            }
             $user->save();
             $user->branches()->syncWithPivotValues($data['branch_ids'], ['notify_missing_forms' => $data['notify_missing_forms']]);
-            if (! $data['active'] || ! empty($data['password'])) $user->tokens()->delete();
+            if (! $data['active'] || ! empty($data['password'])) {
+                $user->tokens()->delete();
+            }
         });
+
         return response()->json(['ok' => true]);
     }
 
@@ -929,7 +1029,12 @@ class TestoController extends Controller
         if (DailySubmission::where('user_id', $user->id)->exists() || TrainingDocument::where('uploaded_by', $user->id)->exists()) {
             return response()->json(['message' => 'Bu kullanıcının geçmiş kayıtları var. Kayıtları korumak için hesabı pasife alın.'], 409);
         }
-        DB::transaction(function () use ($user) { $user->tokens()->delete(); $user->branches()->detach(); $user->delete(); });
+        DB::transaction(function () use ($user) {
+            $user->tokens()->delete();
+            $user->branches()->detach();
+            $user->delete();
+        });
+
         return response()->noContent();
     }
 
@@ -938,7 +1043,7 @@ class TestoController extends Controller
         validator(['fields' => $fields], ['fields' => ['array', 'max:80'], 'fields.*.id' => ['required', 'alpha_dash', 'distinct'], 'fields.*.label' => ['required', 'string', 'max:500'], 'fields.*.type' => ['required', Rule::in(['text', 'number', 'temperature', 'date', 'date_time', 'end', 'checkbox', 'select', 'product'])], 'fields.*.required' => ['boolean'], 'fields.*.visible_if' => ['nullable', 'array'], 'fields.*.visible_if.field_id' => ['required_with:fields.*.visible_if', 'string', 'max:160'], 'fields.*.visible_if.equals' => ['present_with:fields.*.visible_if'], 'fields.*.help_text' => ['nullable', 'string', 'max:2000'], 'fields.*.unit' => ['nullable', 'string', 'max:24'], 'fields.*.options' => ['array', 'max:50'], 'fields.*.options.*' => ['string', 'max:160'], 'fields.*.measurement_method_ids' => ['sometimes', 'array', 'max:20'], 'fields.*.measurement_method_ids.*' => ['integer', 'distinct', 'exists:measurement_methods,id'], 'fields.*.min_entries' => ['nullable', 'integer', 'min:1', 'max:100'], 'fields.*.rules' => ['nullable', 'array', 'max:20'], 'fields.*.rules.*.name' => ['nullable', 'string', 'max:120'], 'fields.*.rules.*.operator' => ['required', Rule::in(['gt', 'gte', 'lt', 'lte', 'eq', 'neq', 'contains', 'not_contains', 'is_empty', 'not_empty'])], 'fields.*.rules.*.value' => ['nullable'], 'fields.*.rules.*.severity' => ['nullable', Rule::in(['info', 'warning', 'critical'])], 'fields.*.rules.*.action' => ['nullable', 'string', 'max:1000'], 'fields.*.corrective_action' => ['nullable', 'string', 'max:1000'], 'fields.*.warning_min' => ['nullable', 'numeric'], 'fields.*.warning_max' => ['nullable', 'numeric'], 'fields.*.alarm_min' => ['nullable', 'numeric'], 'fields.*.alarm_max' => ['nullable', 'numeric']])->validate();
         foreach ($fields as $field) {
             if (isset($field['warning_min'], $field['warning_max']) && $field['warning_min'] > $field['warning_max']) {
-                throw \Illuminate\Validation\ValidationException::withMessages(['fields' => 'Alt sınır üst sınırdan büyük olamaz.']);
+                throw ValidationException::withMessages(['fields' => 'Alt sınır üst sınırdan büyük olamaz.']);
             }
             if (($field['type'] ?? null) === 'select' && count(array_filter($field['options'] ?? [], fn ($option) => trim($option) !== '')) < 2) {
                 abort(422, 'Seçim sorusu için en az iki seçenek tanımlayın.');
