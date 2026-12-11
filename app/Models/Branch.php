@@ -6,11 +6,11 @@ use Illuminate\Database\Eloquent\Model;
 
 class Branch extends Model
 {
-    protected $fillable = ['name', 'country_code', 'branch_type', 'timezone', 'active', 'shift_schedule'];
+    protected $fillable = ['name', 'country_code', 'branch_type', 'timezone', 'active', 'shift_schedule', 'translations'];
 
     protected function casts(): array
     {
-        return ['active' => 'boolean', 'shift_schedule' => 'array'];
+        return ['active' => 'boolean', 'shift_schedule' => 'array', 'translations' => 'array'];
     }
 
     public function users()

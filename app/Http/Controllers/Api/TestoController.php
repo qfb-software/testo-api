@@ -12,6 +12,7 @@ use App\Models\TrainingDocument;
 use App\Models\User;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -338,6 +339,7 @@ class TestoController extends Controller
 
         return response()->json([
             'form_ids' => $forms->pluck('id'),
+            'folder_translations' => $branch->translations['EN']['folders'] ?? [],
             'overrides' => $forms->mapWithKeys(fn (FormNode $form) => [$form->id => [
                 'title' => $form->pivot->custom_title ?: $form->title,
                 'fields' => $form->pivot->custom_fields ? json_decode($form->pivot->custom_fields, true) : $form->fields,
@@ -347,6 +349,56 @@ class TestoController extends Controller
                 'category' => $form->pivot->category ?: ($form->metadata['category'] ?? $form->metadata['tablet_group'] ?? $form->parent?->title ?? 'Kategorisiz formlar'),
             ]]),
         ]);
+    }
+
+    public function updateBranchFolderTranslation(Request $request, Branch $branch)
+    {
+        abort_unless($branch->branch_type === 'international', 422);
+        $data = $request->validate([
+            'folder_id' => ['required', 'integer', Rule::exists('form_nodes', 'id')->where('type', 'folder')],
+            'translation' => ['present', 'string', 'max:160'],
+        ]);
+        $translations = $branch->translations ?? [];
+        $translations['EN']['folders'][(string) $data['folder_id']] = trim($data['translation']);
+        $branch->update(['translations' => $translations]);
+
+        return response()->json(['ok' => true]);
+    }
+
+    public function translateBranchFolder(Branch $branch, FormNode $folder)
+    {
+        abort_unless($branch->branch_type === 'international', 422);
+        abort_unless($folder->type === 'folder', 404);
+        try {
+            $response = Http::timeout(10)->get('https://api.mymemory.translated.net/get', [
+                'q' => $folder->title,
+                'langpair' => 'tr|en',
+                'mt' => 1,
+            ]);
+        } catch (ConnectionException $exception) {
+            report($exception);
+
+            return response()->json(['message' => 'Ücretsiz çeviri servisine bağlanılamadı. Biraz sonra tekrar deneyin.'], 502);
+        }
+
+        if ($response->failed() || (int) $response->json('responseStatus') !== 200) {
+            $quotaFinished = (bool) $response->json('quotaFinished', false);
+
+            return response()->json(['message' => $quotaFinished
+                ? 'Ücretsiz çeviri servisinin günlük kotası doldu. Yarın tekrar deneyin.'
+                : 'Ücretsiz çeviri servisi klasör adını çeviremedi. Biraz sonra tekrar deneyin.'], 502);
+        }
+
+        $translation = html_entity_decode((string) $response->json('responseData.translatedText', ''), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        if (trim($translation) === '') {
+            return response()->json(['message' => 'Çeviri servisi boş yanıt verdi.'], 502);
+        }
+
+        $translations = $branch->translations ?? [];
+        $translations['EN']['folders'][(string) $folder->id] = $translation;
+        $branch->update(['translations' => $translations]);
+
+        return response()->json(['id' => $folder->id, 'translation' => $translation]);
     }
 
     public function copyBranchForms(Request $request, Branch $branch)
@@ -757,12 +809,17 @@ class TestoController extends Controller
             $category = $form->pivot->category ?: ($form->metadata['category'] ?? $form->parent?->title ?? 'Genel');
             $translations = $form->pivot->translations ? json_decode($form->pivot->translations, true) : [];
             $translation = $branch->branch_type === 'international' ? ($translations['EN'] ?? null) : null;
+            $folderTranslation = $branch->branch_type === 'international' && $form->parent
+                ? ($branch->translations['EN']['folders'][(string) $form->parent->id] ?? null)
+                : null;
 
             return $form->only('id', 'parent_id', 'position') + [
                 'title' => $form->pivot->custom_title ?: $form->title,
                 'category' => $category,
                 'fields' => $fields,
                 'translations' => is_array($translation) ? ['EN' => $translation] : [],
+                'folder_translation' => $folderTranslation,
+                'category_translation' => $category === $form->parent?->title ? $folderTranslation : null,
                 'metadata' => array_merge($form->metadata ?? [], [
                     'shifts' => $shifts,
                     'category' => $category,

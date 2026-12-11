@@ -50,6 +50,8 @@ Route::middleware('auth:sanctum')->group(function (): void {
         Route::put('/forms/{node}/mode', [TestoController::class, 'updateFormMode']);
         Route::delete('/forms/{node}', [TestoController::class, 'deleteNode']);
         Route::get('/branches/{branch}/forms', [TestoController::class, 'branchAssignments']);
+        Route::put('/branches/{branch}/folder-translations', [TestoController::class, 'updateBranchFolderTranslation']);
+        Route::post('/branches/{branch}/folders/{folder}/translate', [TestoController::class, 'translateBranchFolder']);
         Route::put('/branches/{branch}/forms', [TestoController::class, 'assignForms']);
         Route::post('/branches/{branch}/forms', [TestoController::class, 'createBranchForm']);
         Route::post('/branches/{branch}/copy-forms', [TestoController::class, 'copyBranchForms']);
