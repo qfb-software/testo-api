@@ -12,16 +12,24 @@ use App\Models\TrainingDocument;
 use App\Models\User;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class TestoController extends Controller
 {
+    private function branchDateTime(?Carbon $dateTime, Branch $branch): ?string
+    {
+        return $dateTime?->copy()->setTimezone($branch->timezone)->toIso8601String();
+    }
+
     public function login(Request $request)
     {
         $credentials = $request->validate(['email' => ['required', 'email'], 'password' => ['required', 'string']]);
@@ -51,17 +59,17 @@ class TestoController extends Controller
         $user = $request->user();
         $branches = $user->isAdmin() ? Branch::where('active', true) : $user->branches()->where('active', true);
 
-        return $branches->orderBy('name')->get(['branches.id', 'name', 'country_code', 'timezone', 'active', 'shift_schedule']);
+        return $branches->orderBy('name')->get(['branches.id', 'name', 'country_code', 'branch_type', 'timezone', 'active', 'shift_schedule']);
     }
 
     public function adminBranches()
     {
-        return Branch::orderBy('name')->get(['id', 'name', 'country_code', 'timezone', 'active', 'shift_schedule']);
+        return Branch::orderBy('name')->get(['id', 'name', 'country_code', 'branch_type', 'timezone', 'active', 'shift_schedule']);
     }
 
     public function createBranch(Request $request)
     {
-        $data = $request->validate(['name' => ['required', 'string', 'max:120'], 'country_code' => ['nullable', 'string', 'size:2'], 'timezone' => ['required', 'timezone']]);
+        $data = $request->validate(['name' => ['required', 'string', 'max:120'], 'country_code' => ['nullable', 'string', 'size:2'], 'branch_type' => ['required', Rule::in(['domestic', 'international'])], 'timezone' => ['required', 'timezone']]);
 
         return Branch::create($data);
     }
@@ -71,6 +79,7 @@ class TestoController extends Controller
         $data = $request->validate([
             'name' => ['sometimes', 'required', 'string', 'max:120'],
             'country_code' => ['sometimes', 'nullable', 'string', 'size:2'],
+            'branch_type' => ['sometimes', Rule::in(['domestic', 'international'])],
             'timezone' => ['sometimes', 'required', 'timezone'],
             'active' => ['sometimes', 'boolean'],
             'shift_schedule' => ['nullable', 'array'],
@@ -79,7 +88,7 @@ class TestoController extends Controller
         ]);
         $branch->update($data);
 
-        return $branch->refresh()->only(['id', 'name', 'country_code', 'timezone', 'active', 'shift_schedule']);
+        return $branch->refresh()->only(['id', 'name', 'country_code', 'branch_type', 'timezone', 'active', 'shift_schedule']);
     }
 
     public function deleteBranch(Branch $branch)
@@ -332,6 +341,7 @@ class TestoController extends Controller
             'overrides' => $forms->mapWithKeys(fn (FormNode $form) => [$form->id => [
                 'title' => $form->pivot->custom_title ?: $form->title,
                 'fields' => $form->pivot->custom_fields ? json_decode($form->pivot->custom_fields, true) : $form->fields,
+                'translations' => $form->pivot->translations ? json_decode($form->pivot->translations, true) : [],
                 'position' => $form->pivot->position,
                 'shifts' => $form->pivot->shifts ? json_decode($form->pivot->shifts, true) : ($form->metadata['shifts'] ?? []),
                 'category' => $form->pivot->category ?: ($form->metadata['category'] ?? $form->metadata['tablet_group'] ?? $form->parent?->title ?? 'Kategorisiz formlar'),
@@ -546,11 +556,130 @@ class TestoController extends Controller
     public function updateBranchForm(Request $request, Branch $branch, FormNode $form)
     {
         abort_unless($form->type === 'form' && $branch->forms()->whereKey($form->id)->exists(), 404);
-        $data = $request->validate(['title' => ['required', 'string', 'max:160'], 'fields' => ['present', 'array']]);
+        $data = $request->validate(['title' => ['required', 'string', 'max:160'], 'fields' => ['present', 'array'], 'translations' => ['sometimes', 'nullable', 'array']]);
         $data['fields'] = $this->validateFields($data['fields']);
-        $branch->forms()->updateExistingPivot($form->id, ['custom_title' => $data['title'], 'custom_fields' => json_encode($data['fields'], JSON_UNESCAPED_UNICODE)]);
+        $pivotData = ['custom_title' => $data['title'], 'custom_fields' => json_encode($data['fields'], JSON_UNESCAPED_UNICODE)];
+        if (array_key_exists('translations', $data)) {
+            $pivotData['translations'] = json_encode($data['translations'], JSON_UNESCAPED_UNICODE);
+        }
+        $branch->forms()->updateExistingPivot($form->id, $pivotData);
 
         return response()->json(['ok' => true]);
+    }
+
+    public function translateBranchForm(Branch $branch, FormNode $form)
+    {
+        abort_unless($form->type === 'form' && $branch->forms()->whereKey($form->id)->exists(), 404);
+        abort_unless($branch->branch_type === 'international', 422);
+        $pivot = DB::table('branch_forms')->where('branch_id', $branch->id)->where('form_node_id', $form->id)->first();
+        $fields = $pivot?->custom_fields ? json_decode($pivot->custom_fields, true) : ($form->fields ?? []);
+        $title = $pivot?->custom_title ?: $form->title;
+        $textPaths = [['title']];
+        $texts = [$title];
+        foreach ($fields as $index => $field) {
+            foreach (['label', 'help_text', 'corrective_action'] as $key) {
+                if (! empty($field[$key])) {
+                    $textPaths[] = ['fields', $index, $key];
+                    $texts[] = $field[$key];
+                }
+            }
+            foreach (['measurement_methods'] as $key) {
+                foreach (($field[$key] ?? []) as $optionIndex => $option) {
+                    if (is_string($option) && $option !== '') {
+                        $textPaths[] = ['fields', $index, $key, $optionIndex];
+                        $texts[] = $option;
+                    }
+                }
+            }
+        }
+
+        $requests = [];
+        $translationGroups = [];
+        foreach ($texts as $textIndex => $text) {
+            $translationGroups[$textIndex] = [];
+            foreach ($this->splitMyMemoryText($text) as $piece) {
+                $translationGroups[$textIndex][] = count($requests);
+                $requests[] = $piece;
+            }
+        }
+
+        $translatedPieces = [];
+        foreach (array_chunk($requests, 5, true) as $requestBatch) {
+            $responses = Http::pool(fn (Pool $pool) => collect($requestBatch)->map(fn (string $piece, int $index) => $pool->as((string) $index)->timeout(10)->get('https://api.mymemory.translated.net/get', [
+                'q' => $piece,
+                'langpair' => 'tr|en',
+                'mt' => 1,
+            ]))->all());
+
+            foreach ($requestBatch as $index => $piece) {
+                $response = $responses[(string) $index] ?? null;
+                if ($response instanceof \Throwable) {
+                    report($response);
+
+                    return response()->json(['message' => 'Ücretsiz çeviri servisine bağlanılamadı. Biraz sonra tekrar deneyin.'], 502);
+                }
+                if (! $response || $response->failed() || (int) $response->json('responseStatus') !== 200) {
+                    $quotaFinished = (bool) ($response?->json('quotaFinished') ?? false);
+
+                    return response()->json(['message' => $quotaFinished
+                        ? 'Ücretsiz çeviri servisinin günlük kotası doldu. Yarın tekrar deneyin.'
+                        : 'Ücretsiz çeviri servisi bu metni çeviremedi. Hedef dili kontrol edin.'], 502);
+                }
+                $translatedPieces[$index] = html_entity_decode((string) $response->json('responseData.translatedText', ''), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            }
+        }
+
+        $translated = [];
+        foreach ($translationGroups as $textIndex => $indices) {
+            $translated[$textIndex] = implode(' ', array_map(fn (int $index) => $translatedPieces[$index] ?? '', $indices));
+        }
+
+        $result = ['title' => $title, 'fields' => $fields];
+        foreach ($textPaths as $index => $path) {
+            $value = $translated[$index] ?? null;
+            if ($value === null) {
+                continue;
+            }
+            if ($path[0] === 'title') {
+                $result['title'] = $value;
+            } else {
+                if (count($path) === 3) {
+                    $result['fields'][$path[1]][$path[2]] = $value;
+                } else {
+                    $result['fields'][$path[1]][$path[2]][$path[3]] = $value;
+                }
+            }
+        }
+        $translations = json_decode($pivot->translations ?? '[]', true) ?: [];
+        $translations['EN'] = ['title' => $result['title'], 'fields' => $result['fields']];
+        DB::table('branch_forms')->where('branch_id', $branch->id)->where('form_node_id', $form->id)->update(['translations' => json_encode($translations, JSON_UNESCAPED_UNICODE)]);
+
+        return response()->json($translations['EN']);
+    }
+
+    /** @return array<int, string> */
+    private function splitMyMemoryText(string $text): array
+    {
+        $words = preg_split('/\s+/u', trim($text), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $pieces = [];
+        $current = '';
+        foreach ($words as $word) {
+            if (strlen($word) > 450) {
+                return [$text];
+            }
+            $candidate = $current === '' ? $word : $current.' '.$word;
+            if (strlen($candidate) > 450) {
+                $pieces[] = $current;
+                $current = $word;
+            } else {
+                $current = $candidate;
+            }
+        }
+        if ($current !== '') {
+            $pieces[] = $current;
+        }
+
+        return $pieces ?: [$text];
     }
 
     public function tabletForms(Request $request, Branch $branch)
@@ -565,7 +694,7 @@ class TestoController extends Controller
 
         $measurementMethods = MeasurementMethod::where('active', true)->pluck('name', 'id');
 
-        return response()->json(['branch' => $branch->only('id', 'name', 'timezone'), 'date' => $today, 'forms' => $forms->map(function (FormNode $form) use ($branch, $submitted, $products, $measurementMethods) {
+        return response()->json(['branch' => $branch->only('id', 'name', 'timezone', 'branch_type'), 'date' => $today, 'forms' => $forms->map(function (FormNode $form) use ($branch, $submitted, $products, $measurementMethods) {
             $entries = $submitted->get($form->id) ?? collect();
             $fields = collect($this->assignedFields($form))->map(function ($field) use ($products, $measurementMethods) {
                 if (($field['type'] ?? null) === 'product') {
@@ -626,11 +755,14 @@ class TestoController extends Controller
             // The branch assignment owns the effective tablet category. Older
             // forms can still carry a stale tablet_group in their metadata.
             $category = $form->pivot->category ?: ($form->metadata['category'] ?? $form->parent?->title ?? 'Genel');
+            $translations = $form->pivot->translations ? json_decode($form->pivot->translations, true) : [];
+            $translation = $branch->branch_type === 'international' ? ($translations['EN'] ?? null) : null;
 
             return $form->only('id', 'parent_id', 'position') + [
                 'title' => $form->pivot->custom_title ?: $form->title,
                 'category' => $category,
                 'fields' => $fields,
+                'translations' => is_array($translation) ? ['EN' => $translation] : [],
                 'metadata' => array_merge($form->metadata ?? [], [
                     'shifts' => $shifts,
                     'category' => $category,
@@ -644,10 +776,10 @@ class TestoController extends Controller
                     'user' => $entry->user?->name,
                     'answers' => $entry->answers ?? [],
                     'notes' => $entry->notes ?? [],
-                    'submitted_at' => $entry->submitted_at,
+                    'submitted_at' => $this->branchDateTime($entry->submitted_at, $branch),
                 ])->values(),
                 // Keep latest per shift for clients that still use the legacy map.
-                'submissions_by_shift' => $entries->sortBy('submitted_at')->mapWithKeys(fn (DailySubmission $entry) => [$entry->shift ?: 'Belirtilmemiş' => ['answers' => $entry->answers ?? [], 'notes' => $entry->notes ?? [], 'submitted_at' => $entry->submitted_at]]),
+                'submissions_by_shift' => $entries->sortBy('submitted_at')->mapWithKeys(fn (DailySubmission $entry) => [$entry->shift ?: 'Belirtilmemiş' => ['answers' => $entry->answers ?? [], 'notes' => $entry->notes ?? [], 'submitted_at' => $this->branchDateTime($entry->submitted_at, $branch)]]),
                 'submission_count_by_shift' => $entries->groupBy(fn (DailySubmission $entry) => $entry->shift ?: 'Belirtilmemiş')->map->count(),
             ];
         })]);
@@ -783,7 +915,7 @@ class TestoController extends Controller
                         'shift' => $shift,
                         'answers' => $mergedAnswers,
                         'notes' => array_merge($carry->notes ?? [], $notes),
-                        'submitted_at' => now($branch->timezone),
+                        'submitted_at' => now(),
                     ]);
 
                     return $carry->fresh();
@@ -804,7 +936,7 @@ class TestoController extends Controller
                     'shift' => $shift,
                     'answers' => array_merge($validated['answers'], isset($validated['measurement_methods']) ? ['__measurement_methods' => $validated['measurement_methods']] : []),
                     'notes' => $notes,
-                    'submitted_at' => now($branch->timezone),
+                    'submitted_at' => now(),
                 ]);
             });
             if ($submission === false) {
@@ -817,7 +949,7 @@ class TestoController extends Controller
             return response()->json(['message' => 'Bu form bugün zaten gönderilmiş.'], 409);
         }
 
-        return response()->json(['ok' => true, 'submitted_at' => $submission->submitted_at], 201);
+        return response()->json(['ok' => true, 'submitted_at' => $this->branchDateTime($submission->submitted_at, $branch)], 201);
     }
 
     public function reports(Request $request)
@@ -838,7 +970,7 @@ class TestoController extends Controller
         $rows = $branches->map(function (Branch $branch) use ($data) {
             $submitted = DailySubmission::with(['user:id,name'])->where('branch_id', $branch->id)->whereDate('submission_date', $data['date'])->get()->groupBy('form_node_id');
 
-            return ['branch' => $branch->name, 'branch_id' => $branch->id, 'forms' => $branch->forms->map(function (FormNode $form) use ($submitted) {
+            return ['branch' => $branch->name, 'branch_id' => $branch->id, 'forms' => $branch->forms->map(function (FormNode $form) use ($submitted, $branch) {
                 $entries = $submitted->get($form->id, collect())->sortBy('submitted_at')->values();
                 $entry = $entries->last();
                 $answers = $entry?->answers ?? [];
@@ -862,7 +994,7 @@ class TestoController extends Controller
                     ];
                 })->values();
 
-                $historyByShift = $entries->groupBy(fn ($record) => $record->shift ?: 'Belirtilmemiş')->map(fn ($records) => $records->sortBy('submitted_at')->map(function ($record) use ($form) {
+                $historyByShift = $entries->groupBy(fn ($record) => $record->shift ?: 'Belirtilmemiş')->map(fn ($records) => $records->sortBy('submitted_at')->map(function ($record) use ($form, $branch) {
                     $recordAnswers = $record->answers ?? [];
                     $recordNotes = $record->notes ?? [];
                     $rows = collect($this->assignedFields($form))->map(function (array $field) use ($recordAnswers, $recordNotes): array {
@@ -879,7 +1011,7 @@ class TestoController extends Controller
                         ];
                     })->values();
 
-                    return ['id' => $record->id, 'user' => $record->user?->name, 'submitted_at' => $record->submitted_at, 'answers' => $recordAnswers, 'notes' => $recordNotes, 'answer_rows' => $rows];
+                    return ['id' => $record->id, 'user' => $record->user?->name, 'submitted_at' => $this->branchDateTime($record->submitted_at, $branch), 'answers' => $recordAnswers, 'notes' => $recordNotes, 'answer_rows' => $rows];
                 })->values());
 
                 $shifts = $form->pivot ? $this->assignedShifts($form) : ($form->metadata['shifts'] ?? []);
@@ -896,7 +1028,7 @@ class TestoController extends Controller
                     $shifts[] = '2. Vardiya';
                 }
 
-                return ['id' => $form->id, 'title' => $form->pivot?->custom_title ?: $form->title, 'form_mode' => $form->metadata['form_mode'] ?? 'required', 'shifts' => $shifts, 'submission_history_by_shift' => $historyByShift, 'submissions_by_shift' => $entries->mapWithKeys(fn ($record) => [$record->shift ?: 'Belirtilmemiş' => ['user' => $record->user?->name, 'submitted_at' => $record->submitted_at, 'answers' => $record->answers, 'notes' => $record->notes ?? []]]), 'submission' => $entry ? ['answers' => $answers, 'answer_rows' => $answerRows, 'submitted_at' => $entry->submitted_at, 'shift' => $entry->shift, 'user' => $entry->user?->name] : null];
+                return ['id' => $form->id, 'title' => $form->pivot?->custom_title ?: $form->title, 'form_mode' => $form->metadata['form_mode'] ?? 'required', 'shifts' => $shifts, 'submission_history_by_shift' => $historyByShift, 'submissions_by_shift' => $entries->mapWithKeys(fn ($record) => [$record->shift ?: 'Belirtilmemiş' => ['user' => $record->user?->name, 'submitted_at' => $this->branchDateTime($record->submitted_at, $branch), 'answers' => $record->answers, 'notes' => $record->notes ?? []]]), 'submission' => $entry ? ['answers' => $answers, 'answer_rows' => $answerRows, 'submitted_at' => $this->branchDateTime($entry->submitted_at, $branch), 'shift' => $entry->shift, 'user' => $entry->user?->name] : null];
             })];
         });
 
