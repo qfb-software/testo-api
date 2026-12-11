@@ -635,6 +635,14 @@ class TestoController extends Controller
                     $texts[] = $field[$key];
                 }
             }
+            if (($field['type'] ?? null) === 'select') {
+                foreach (($field['options'] ?? []) as $optionIndex => $option) {
+                    if (is_string($option) && $option !== '') {
+                        $textPaths[] = ['fields', $index, 'options', $optionIndex];
+                        $texts[] = $option;
+                    }
+                }
+            }
             foreach (['measurement_methods'] as $key) {
                 foreach (($field[$key] ?? []) as $optionIndex => $option) {
                     if (is_string($option) && $option !== '') {
