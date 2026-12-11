@@ -741,12 +741,18 @@ class TestoController extends Controller
         $today = now($branch->timezone)->toDateString();
         $forms = $branch->forms()->with('parent')->where('type', 'form')->where('form_nodes.active', true)->orderBy('branch_forms.position')->get()
             ->filter(fn (FormNode $form) => $this->isPublishedForDate($form, $today));
+        $folderTranslations = $branch->translations['EN']['folders'] ?? [];
+        $translatedFolderIdsByTitle = FormNode::query()
+            ->where('type', 'folder')
+            ->whereIn('id', array_keys($folderTranslations))
+            ->get(['id', 'title'])
+            ->mapWithKeys(fn (FormNode $folder) => [mb_strtolower(trim($folder->title)) => $folder->id]);
         $submitted = DailySubmission::with('user:id,name')->where('branch_id', $branch->id)->whereDate('submission_date', $today)->orderBy('submitted_at')->orderBy('id')->get(['id', 'form_node_id', 'user_id', 'shift', 'answers', 'notes', 'submitted_at', 'submission_date'])->groupBy('form_node_id');
         $products = Product::where('active', true)->orderBy('category')->orderBy('name')->pluck('name')->values()->all();
 
         $measurementMethods = MeasurementMethod::where('active', true)->pluck('name', 'id');
 
-        return response()->json(['branch' => $branch->only('id', 'name', 'timezone', 'branch_type'), 'date' => $today, 'forms' => $forms->map(function (FormNode $form) use ($branch, $submitted, $products, $measurementMethods) {
+        return response()->json(['branch' => $branch->only('id', 'name', 'timezone', 'branch_type'), 'date' => $today, 'forms' => $forms->map(function (FormNode $form) use ($branch, $submitted, $products, $measurementMethods, $folderTranslations, $translatedFolderIdsByTitle) {
             $entries = $submitted->get($form->id) ?? collect();
             $fields = collect($this->assignedFields($form))->map(function ($field) use ($products, $measurementMethods) {
                 if (($field['type'] ?? null) === 'product') {
@@ -810,7 +816,13 @@ class TestoController extends Controller
             $translations = $form->pivot->translations ? json_decode($form->pivot->translations, true) : [];
             $translation = $branch->branch_type === 'international' ? ($translations['EN'] ?? null) : null;
             $folderTranslation = $branch->branch_type === 'international' && $form->parent
-                ? ($branch->translations['EN']['folders'][(string) $form->parent->id] ?? null)
+                ? ($folderTranslations[(string) $form->parent->id] ?? null)
+                : null;
+            $categoryFolderId = $category === $form->parent?->title
+                ? $form->parent?->id
+                : $translatedFolderIdsByTitle->get(mb_strtolower(trim($category)));
+            $categoryTranslation = $branch->branch_type === 'international' && $categoryFolderId !== null
+                ? ($folderTranslations[(string) $categoryFolderId] ?? null)
                 : null;
 
             return $form->only('id', 'parent_id', 'position') + [
@@ -819,7 +831,7 @@ class TestoController extends Controller
                 'fields' => $fields,
                 'translations' => is_array($translation) ? ['EN' => $translation] : [],
                 'folder_translation' => $folderTranslation,
-                'category_translation' => $category === $form->parent?->title ? $folderTranslation : null,
+                'category_translation' => $categoryTranslation,
                 'metadata' => array_merge($form->metadata ?? [], [
                     'shifts' => $shifts,
                     'category' => $category,

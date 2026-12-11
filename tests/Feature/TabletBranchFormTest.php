@@ -58,6 +58,27 @@ class TabletBranchFormTest extends TestCase
             ->assertJsonPath('forms.0.metadata.shifts.0', '1. Vardiya');
     }
 
+    public function test_tablet_category_uses_translation_of_matching_folder_even_when_it_is_not_the_parent(): void
+    {
+        [$user, $branch, $form] = $this->makeAssignedForm();
+        $parent = FormNode::create(['type' => 'folder', 'title' => 'Günlük Kontroller', 'fields' => [], 'metadata' => [], 'active' => true]);
+        $categoryFolder = FormNode::create(['type' => 'folder', 'title' => 'BAR', 'fields' => [], 'metadata' => [], 'active' => true]);
+        $form->update([
+            'parent_id' => $parent->id,
+            'metadata' => ['category' => 'BAR', 'frequency' => 'Günlük', 'shifts' => ['1. Vardiya']],
+        ]);
+        $branch->update([
+            'branch_type' => 'international',
+            'translations' => ['EN' => ['folders' => [(string) $categoryFolder->id => 'Bar']]],
+        ]);
+
+        $this->actingAs($user, 'sanctum')
+            ->getJson("/api/tablet/branches/{$branch->id}/forms")
+            ->assertOk()
+            ->assertJsonPath('forms.0.category', 'BAR')
+            ->assertJsonPath('forms.0.category_translation', 'Bar');
+    }
+
     public function test_tablet_forms_keep_every_repeat_submission_as_a_separate_record(): void
     {
         [$user, $branch, $form] = $this->makeAssignedForm();
