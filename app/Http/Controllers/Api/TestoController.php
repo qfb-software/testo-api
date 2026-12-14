@@ -103,9 +103,31 @@ class TestoController extends Controller
         return $branch->refresh()->only(['id', 'name', 'country_code', 'branch_type', 'timezone', 'active', 'shift_schedule']);
     }
 
-    public function deleteBranch(Branch $branch)
+    public function deleteBranch(Request $request, Branch $branch)
     {
-        DB::transaction(fn () => $branch->delete());
+        $deleted = DB::transaction(function () use ($request, $branch): bool {
+            $lockedBranch = Branch::whereKey($branch->id)->lockForUpdate()->firstOrFail();
+            if (! $request->boolean('confirm_cascade')) {
+                $hasRelatedRecords = $lockedBranch->forms()->exists()
+                    || $lockedBranch->users()->exists()
+                    || $lockedBranch->submissions()->exists()
+                    || DB::table('missing_form_reminders')->where('branch_id', $lockedBranch->id)->exists();
+
+                if ($hasRelatedRecords) {
+                    return false;
+                }
+            }
+
+            $lockedBranch->delete();
+
+            return true;
+        });
+
+        if (! $deleted) {
+            return response()->json([
+                'message' => 'Bu şubede form ataması, kullanıcı veya geçmiş kayıt var. Verileri korumak için şubeyi silmek yerine pasife alın.',
+            ], 409);
+        }
 
         return response()->noContent();
     }
@@ -937,6 +959,18 @@ class TestoController extends Controller
         }
 
         $measurementMethods = MeasurementMethod::where('active', true)->pluck('name', 'id');
+        $productFieldIds = collect($fields)
+            ->filter(fn (array $field): bool => ($field['type'] ?? null) === 'product')
+            ->pluck('id')
+            ->all();
+        $submittedProductNames = collect(array_intersect_key($data['answers'] ?? [], array_flip($productFieldIds)))
+            ->filter(fn ($name): bool => is_string($name))
+            ->reject(fn (string $name, $fieldId): bool => $name === ($carrySource?->answers[(string) $fieldId] ?? null))
+            ->unique()
+            ->values();
+        $inactiveProductNames = $submittedProductNames->isEmpty()
+            ? []
+            : Product::where('active', false)->whereIn('name', $submittedProductNames)->pluck('name')->all();
         $rules = [];
         foreach ($fields as $field) {
             if (! isset($field['id'], $field['type'])) {
@@ -958,7 +992,11 @@ class TestoController extends Controller
                     'end' => ['nullable', 'date_format:Y-m-d H:i'],
                     'checkbox' => ['boolean'],
                     'select' => [Rule::in($field['options'] ?? [])],
-                    'product' => ['string', 'max:160'],
+                    'product' => [
+                        'string',
+                        'max:160',
+                        Rule::notIn($inactiveProductNames),
+                    ],
                     default => ['string', 'max:5000'],
                 },
             ];
