@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Carbon;
 
 class Branch extends Model
 {
@@ -11,6 +12,17 @@ class Branch extends Model
     protected function casts(): array
     {
         return ['active' => 'boolean', 'shift_schedule' => 'array', 'translations' => 'array'];
+    }
+
+    public function businessDate(?Carbon $dateTime = null): string
+    {
+        $localDateTime = ($dateTime?->copy() ?? now())->setTimezone($this->timezone);
+
+        if ($localDateTime->format('H:i') < '05:00') {
+            $localDateTime->subDay();
+        }
+
+        return $localDateTime->toDateString();
     }
 
     public function users()

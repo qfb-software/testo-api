@@ -31,17 +31,6 @@ class TestoController extends Controller
         return $dateTime?->copy()->setTimezone($branch->timezone)->toIso8601String();
     }
 
-    private function operationalDate(Branch $branch, ?string $shift = null): string
-    {
-        $now = now($branch->timezone);
-        $schedule = $branch->shift_schedule ?? [];
-        $overnightShiftIsOpen = collect($schedule)
-            ->when($shift !== null, fn ($hours) => $hours->only($shift))
-            ->contains(fn (array $hours): bool => $hours['start'] >= $hours['end'] && $now->format('H:i') < $hours['end']);
-
-        return ($overnightShiftIsOpen ? $now->copy()->subDay() : $now)->toDateString();
-    }
-
     public function login(Request $request)
     {
         $credentials = $request->validate(['email' => ['required', 'email'], 'password' => ['required', 'string']]);
@@ -779,7 +768,7 @@ class TestoController extends Controller
     {
         abort_unless($branch->active, 404);
         abort_unless($this->canAccessBranch($request->user(), $branch), 403);
-        $today = $this->operationalDate($branch);
+        $today = $branch->businessDate();
         $forms = $branch->forms()->with('parent')->where('type', 'form')->where('form_nodes.active', true)->orderBy('branch_forms.position')->get()
             ->filter(fn (FormNode $form) => $this->isPublishedForDate($form, $today));
         $folderTranslations = $branch->translations['EN']['folders'] ?? [];
@@ -899,8 +888,7 @@ class TestoController extends Controller
     {
         abort_unless($branch->active, 404);
         abort_unless($this->canAccessBranch($request->user(), $branch), 403);
-        $requestedShift = $request->input('shift');
-        $today = $this->operationalDate($branch, is_string($requestedShift) ? $requestedShift : null);
+        $today = $branch->businessDate();
         abort_unless($form->type === 'form' && $form->active && $this->isPublishedForDate($form, $today), 404);
         $assignment = $branch->forms()->whereKey($form->id)->first();
         abort_unless($assignment !== null, 404);
