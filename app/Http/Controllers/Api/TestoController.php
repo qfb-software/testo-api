@@ -63,9 +63,14 @@ class TestoController extends Controller
         return $branches->orderBy('name')->get(['branches.id', 'name', 'country_code', 'branch_type', 'timezone', 'active', 'shift_schedule']);
     }
 
-    public function adminBranches()
+    public function adminBranches(Request $request)
     {
-        return Branch::orderBy('name')->get(['id', 'name', 'country_code', 'branch_type', 'timezone', 'active', 'shift_schedule']);
+        $query = Branch::query();
+        if (! $request->user()->isAdmin()) {
+            $query->whereIn('id', $request->user()->branches()->select('branches.id'));
+        }
+
+        return $query->orderBy('name')->get(['id', 'name', 'country_code', 'branch_type', 'timezone', 'active', 'shift_schedule']);
     }
 
     public function createBranch(Request $request)
@@ -121,9 +126,16 @@ class TestoController extends Controller
         return response()->noContent();
     }
 
-    public function nodes()
+    public function nodes(Request $request)
     {
-        return FormNode::orderBy('parent_id')->orderBy('position')->get();
+        $nodes = FormNode::orderBy('parent_id')->orderBy('position')->get();
+        if ($request->user()->isBranchAdmin()) {
+            $assignedIds = DB::table('branch_forms')->whereIn('branch_id', $request->user()->branches()->select('branches.id'))
+                ->pluck('form_node_id')->map(fn ($id): int => (int) $id)->all();
+            $nodes = $nodes->filter(fn (FormNode $node): bool => empty($node->metadata['branch_scoped']) || in_array($node->id, $assignedIds, true))->values();
+        }
+
+        return $nodes;
     }
 
     public function products()
@@ -344,37 +356,61 @@ class TestoController extends Controller
 
     public function assignForms(Request $request, Branch $branch)
     {
+        $this->authorizeBranchManagement($request->user(), $branch);
         $data = $request->validate(['form_ids' => ['present', 'array'], 'form_ids.*' => ['integer', 'exists:form_nodes,id']]);
         $forms = FormNode::whereIn('id', $data['form_ids'])->where('type', 'form')->pluck('id')->all();
         if (count($forms) !== count($data['form_ids']) || count($forms) !== count(array_unique($data['form_ids']))) {
             return response()->json(['message' => 'Yalnızca farklı form öğeleri şubeye atanabilir.'], 422);
         }
+        $branchScopedIds = FormNode::whereIn('id', $forms)->get(['id', 'metadata'])
+            ->filter(fn (FormNode $form): bool => ! empty($form->metadata['branch_scoped']))
+            ->pluck('id');
+        $alreadyAssignedBranchScopedIds = $branch->forms()->whereIn('form_nodes.id', $branchScopedIds)->pluck('form_nodes.id');
+        if ($branchScopedIds->diff($alreadyAssignedBranchScopedIds)->isNotEmpty()) {
+            return response()->json(['message' => 'Başka bir şubeye özel formlar atanamaz.'], 422);
+        }
         $sync = collect($forms)->values()->mapWithKeys(fn ($id, $position) => [$id => ['position' => $position]])->all();
-        $branch->forms()->sync($sync);
+        DB::transaction(function () use ($branch, $sync): void {
+            $branch->forms()->sync($sync);
+            $assignedForms = $branch->forms()->with('parent')->where('form_nodes.type', 'form')->get();
+            foreach ($assignedForms as $form) {
+                $category = $this->effectiveCategory($form);
+                $categoryExists = DB::table('branch_form_categories')
+                    ->where('branch_id', $branch->id)
+                    ->where('normalized_name', mb_strtolower($category))
+                    ->exists();
+                if (! $categoryExists) {
+                    $this->ensureBranchCategory($branch, $category);
+                }
+            }
+        });
 
         return response()->json(['ok' => true]);
     }
 
-    public function branchAssignments(Branch $branch)
+    public function branchAssignments(Request $request, Branch $branch)
     {
+        $this->authorizeBranchManagement($request->user(), $branch);
         $forms = $branch->forms()->where('form_nodes.type', 'form')->orderBy('branch_forms.position')->get();
 
         return response()->json([
             'form_ids' => $forms->pluck('id'),
             'folder_translations' => $branch->translations['EN']['folders'] ?? [],
+            'categories' => DB::table('branch_form_categories')->where('branch_id', $branch->id)->orderBy('name')->get(['id', 'name', 'active']),
             'overrides' => $forms->mapWithKeys(fn (FormNode $form) => [$form->id => [
                 'title' => $form->pivot->custom_title ?: $form->title,
                 'fields' => $form->pivot->custom_fields ? json_decode($form->pivot->custom_fields, true) : $form->fields,
                 'translations' => $form->pivot->translations ? json_decode($form->pivot->translations, true) : [],
                 'position' => $form->pivot->position,
                 'shifts' => $form->pivot->shifts ? json_decode($form->pivot->shifts, true) : ($form->metadata['shifts'] ?? []),
-                'category' => $form->pivot->category ?: ($form->metadata['category'] ?? $form->metadata['tablet_group'] ?? $form->parent?->title ?? 'Kategorisiz formlar'),
+                'category' => $this->effectiveCategory($form),
             ]]),
         ]);
     }
 
     public function updateBranchFolderTranslation(Request $request, Branch $branch)
     {
+        $this->authorizeBranchManagement($request->user(), $branch);
         abort_unless($branch->branch_type === 'international', 422);
         $data = $request->validate([
             'folder_id' => ['required', 'integer', Rule::exists('form_nodes', 'id')->where('type', 'folder')],
@@ -387,8 +423,9 @@ class TestoController extends Controller
         return response()->json(['ok' => true]);
     }
 
-    public function translateBranchFolder(Branch $branch, FormNode $folder)
+    public function translateBranchFolder(Request $request, Branch $branch, FormNode $folder)
     {
+        $this->authorizeBranchManagement($request->user(), $branch);
         abort_unless($branch->branch_type === 'international', 422);
         abort_unless($folder->type === 'folder', 404);
         try {
@@ -425,8 +462,10 @@ class TestoController extends Controller
 
     public function copyBranchForms(Request $request, Branch $branch)
     {
+        $this->authorizeBranchManagement($request->user(), $branch);
         $data = $request->validate(['target_branch_id' => ['required', 'integer', 'exists:branches,id']]);
         $target = Branch::findOrFail($data['target_branch_id']);
+        $this->authorizeBranchManagement($request->user(), $target);
         if ($target->id === $branch->id) {
             return response()->json(['message' => 'Hedef olarak farklı bir şube seçin.'], 422);
         }
@@ -457,7 +496,8 @@ class TestoController extends Controller
                     continue;
                 }
 
-                $category = $sourceForm->pivot->category ?: ($sourceForm->metadata['category'] ?? $sourceForm->metadata['tablet_group'] ?? $sourceForm->parent?->title ?? 'Kategorisiz formlar');
+                $category = $this->effectiveCategory($sourceForm);
+                $this->ensureBranchCategory($target, $category);
                 $fields = $this->assignedFields($sourceForm);
                 $metadata = $sourceForm->metadata ?? [];
                 $metadata['branch_scoped'] = true;
@@ -494,13 +534,16 @@ class TestoController extends Controller
 
     public function copyBranchForm(Request $request, Branch $branch, FormNode $form)
     {
+        $this->authorizeBranchManagement($request->user(), $branch);
         $data = $request->validate(['target_branch_id' => ['required', 'integer', 'exists:branches,id']]);
         abort_unless($form->type === 'form', 404);
         $sourceForm = $branch->forms()->whereKey($form->id)->firstOrFail();
         $target = Branch::findOrFail($data['target_branch_id']);
+        $this->authorizeBranchManagement($request->user(), $target);
 
         $copy = DB::transaction(function () use ($branch, $sourceForm, $target): FormNode {
-            $category = $sourceForm->pivot->category ?: ($sourceForm->metadata['category'] ?? $sourceForm->metadata['tablet_group'] ?? $sourceForm->parent?->title ?? 'Kategorisiz formlar');
+            $category = $this->effectiveCategory($sourceForm);
+            $this->ensureBranchCategory($target, $category);
             $fields = $this->assignedFields($sourceForm);
             $metadata = $sourceForm->metadata ?? [];
             $metadata['branch_scoped'] = true;
@@ -535,6 +578,7 @@ class TestoController extends Controller
 
     public function createBranchForm(Request $request, Branch $branch)
     {
+        $this->authorizeBranchManagement($request->user(), $branch);
         $data = $request->validate([
             'title' => ['nullable', 'string', 'max:160'],
             'source_form_id' => ['nullable', 'integer', 'exists:form_nodes,id'],
@@ -548,6 +592,9 @@ class TestoController extends Controller
         $sourceForm = ! empty($data['source_form_id']) ? FormNode::findOrFail($data['source_form_id']) : null;
         if ($sourceForm && $sourceForm->type !== 'form') {
             return response()->json(['message' => 'Başlangıç şablonu olarak bir form seçin.'], 422);
+        }
+        if ($sourceForm && ! empty($sourceForm->metadata['branch_scoped']) && ! $branch->forms()->whereKey($sourceForm->id)->exists()) {
+            abort(404);
         }
         if (! $sourceForm && empty(trim($data['title'] ?? ''))) {
             return response()->json(['message' => 'Yeni forma bir ad verin.'], 422);
@@ -576,6 +623,7 @@ class TestoController extends Controller
             $metadata['branch_scoped'] = true;
             $categoryFolder = $parentId ? FormNode::find($parentId) : null;
             $metadata['category'] = $metadata['category'] ?? $categoryFolder?->title ?? 'Genel';
+            $this->ensureBranchCategory($branch, $newCategory !== '' ? $newCategory : $metadata['category']);
             $metadata['frequency'] = $metadata['frequency'] ?? 'Günlük';
             unset($metadata['shifts']);
             $fields = $sourceForm?->fields ?? [];
@@ -606,6 +654,7 @@ class TestoController extends Controller
 
     public function updateAssignedShifts(Request $request, Branch $branch, FormNode $form)
     {
+        $this->authorizeBranchManagement($request->user(), $branch);
         abort_unless($form->type === 'form' && $branch->forms()->whereKey($form->id)->exists(), 404);
         $data = $request->validate(['shifts' => ['required', 'array', 'min:1', 'max:2'], 'shifts.*' => ['distinct', Rule::in(['1. Vardiya', '2. Vardiya'])]]);
         $branch->forms()->updateExistingPivot($form->id, ['shifts' => json_encode($data['shifts'])]);
@@ -615,11 +664,49 @@ class TestoController extends Controller
 
     public function updateAssignedCategory(Request $request, Branch $branch, FormNode $form)
     {
+        $this->authorizeBranchManagement($request->user(), $branch);
         abort_unless($form->type === 'form' && $branch->forms()->whereKey($form->id)->exists(), 404);
         $data = $request->validate(['category' => ['required', 'string', 'max:160']]);
-        $branch->forms()->updateExistingPivot($form->id, ['category' => trim($data['category'])]);
+        $category = trim($data['category']);
+        abort_if($category === '', 422, 'Kategori adı boş bırakılamaz.');
+        $this->ensureBranchCategory($branch, $category);
+        $branch->forms()->updateExistingPivot($form->id, ['category' => $category]);
 
-        return response()->json(['category' => trim($data['category'])]);
+        return response()->json(['category' => $category]);
+    }
+
+    public function updateBranchCategory(Request $request, Branch $branch, int $category)
+    {
+        $this->authorizeBranchManagement($request->user(), $branch);
+        $data = $request->validate(['active' => ['required', 'boolean']]);
+        $categoryQuery = DB::table('branch_form_categories')->where('branch_id', $branch->id)->where('id', $category);
+        abort_unless($categoryQuery->exists(), 404);
+        $categoryQuery->update([
+            'active' => $data['active'],
+            'updated_at' => now(),
+        ]);
+
+        return response()->json(['ok' => true, 'active' => $data['active']]);
+    }
+
+    public function deleteBranchCategory(Request $request, Branch $branch, int $category)
+    {
+        $this->authorizeBranchManagement($request->user(), $branch);
+        DB::transaction(function () use ($branch, $category): void {
+            $categoryRow = DB::table('branch_form_categories')->where('branch_id', $branch->id)->where('id', $category)->lockForUpdate()->first();
+            abort_unless($categoryRow !== null, 404);
+            abort_if(! $categoryRow->active, 422, 'Pasif kategoriyi silmeden önce aktifleştirin.');
+            $forms = $branch->forms()->with('parent')->where('form_nodes.type', 'form')->get();
+            $affectedIds = $forms->filter(fn (FormNode $form): bool => mb_strtolower($this->effectiveCategory($form)) === $categoryRow->normalized_name)->pluck('id');
+
+            if ($affectedIds->isNotEmpty()) {
+                DB::table('branch_forms')->where('branch_id', $branch->id)->whereIn('form_node_id', $affectedIds)->update(['category' => '']);
+            }
+
+            DB::table('branch_form_categories')->where('id', $categoryRow->id)->delete();
+        });
+
+        return response()->json(['ok' => true]);
     }
 
     private function assignedShifts(FormNode $form): array
@@ -629,6 +716,7 @@ class TestoController extends Controller
 
     public function updateBranchForm(Request $request, Branch $branch, FormNode $form)
     {
+        $this->authorizeBranchManagement($request->user(), $branch);
         abort_unless($form->type === 'form' && $branch->forms()->whereKey($form->id)->exists(), 404);
         $data = $request->validate(['title' => ['required', 'string', 'max:160'], 'fields' => ['present', 'array'], 'translations' => ['sometimes', 'nullable', 'array']]);
         $data['fields'] = $this->validateFields($data['fields']);
@@ -641,8 +729,9 @@ class TestoController extends Controller
         return response()->json(['ok' => true]);
     }
 
-    public function translateBranchForm(Branch $branch, FormNode $form)
+    public function translateBranchForm(Request $request, Branch $branch, FormNode $form)
     {
+        $this->authorizeBranchManagement($request->user(), $branch);
         abort_unless($form->type === 'form' && $branch->forms()->whereKey($form->id)->exists(), 404);
         abort_unless($branch->branch_type === 'international', 422);
         $pivot = DB::table('branch_forms')->where('branch_id', $branch->id)->where('form_node_id', $form->id)->first();
@@ -769,8 +858,11 @@ class TestoController extends Controller
         abort_unless($branch->active, 404);
         abort_unless($this->canAccessBranch($request->user(), $branch), 403);
         $today = $branch->businessDate();
+        $inactiveCategories = DB::table('branch_form_categories')->where('branch_id', $branch->id)->where('active', false)
+            ->pluck('normalized_name')->map(fn (string $name): string => mb_strtolower($name))->all();
         $forms = $branch->forms()->with('parent')->where('type', 'form')->where('form_nodes.active', true)->orderBy('branch_forms.position')->get()
-            ->filter(fn (FormNode $form) => $this->isPublishedForDate($form, $today));
+            ->filter(fn (FormNode $form) => $this->isPublishedForDate($form, $today)
+                && ! in_array(mb_strtolower($this->effectiveCategory($form)), $inactiveCategories, true));
         $folderTranslations = $branch->translations['EN']['folders'] ?? [];
         $translatedFolderIdsByTitle = FormNode::query()
             ->where('type', 'folder')
@@ -842,7 +934,7 @@ class TestoController extends Controller
 
             // The branch assignment owns the effective tablet category. Older
             // forms can still carry a stale tablet_group in their metadata.
-            $category = $form->pivot->category ?: ($form->metadata['category'] ?? $form->parent?->title ?? 'Genel');
+            $category = $this->effectiveCategory($form);
             $translations = $form->pivot->translations ? json_decode($form->pivot->translations, true) : [];
             $translation = $branch->branch_type === 'international' ? ($translations['EN'] ?? null) : null;
             $folderTranslation = $branch->branch_type === 'international' && $form->parent
@@ -892,6 +984,7 @@ class TestoController extends Controller
         abort_unless($form->type === 'form' && $form->active && $this->isPublishedForDate($form, $today), 404);
         $assignment = $branch->forms()->whereKey($form->id)->first();
         abort_unless($assignment !== null, 404);
+        abort_unless($this->isCategoryActive($branch, $this->effectiveCategory($assignment)), 404);
         $data = $request->validate(['answers' => ['required', 'array'], 'shift' => ['nullable', 'string', 'max:80'], 'repeat' => ['sometimes', 'boolean'], 'carry_submission_id' => ['nullable', 'integer'], 'notes' => ['sometimes', 'array'], 'notes.*' => ['nullable', 'string', 'max:2000'], 'measurement_methods' => ['sometimes', 'array'], 'measurement_methods.*' => ['nullable', 'string', 'max:160']]);
         $shift = $data['shift'] ?? '';
         $allowRepeat = (bool) ($data['repeat'] ?? false);
@@ -1214,9 +1307,19 @@ class TestoController extends Controller
 
     public function createUser(Request $request)
     {
-        $data = $request->validate(['name' => ['required', 'string', 'max:160'], 'email' => ['required', 'email', 'unique:users,email'], 'password' => ['required', 'string', 'min:12'], 'role' => ['required', Rule::in(['admin', 'branch_user'])], 'branch_ids' => ['array'], 'branch_ids.*' => ['integer', 'exists:branches,id'], 'notify_missing_forms' => ['boolean']]);
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:160'],
+            'email' => ['required', 'email', 'unique:users,email'],
+            'password' => ['required', 'string', 'min:12'],
+            'role' => ['required', Rule::in(['admin', 'branch_admin', 'branch_user'])],
+            'branch_ids' => ['array', 'required_if:role,branch_admin', 'min:'.($request->input('role') === 'branch_admin' ? '1' : '0')],
+            'branch_ids.*' => ['integer', 'exists:branches,id'],
+            'notify_missing_forms' => ['boolean'],
+        ]);
+        $branchIds = $data['branch_ids'] ?? [];
+        unset($data['branch_ids']);
         $user = User::create($data);
-        $user->branches()->syncWithPivotValues($data['branch_ids'] ?? [], ['notify_missing_forms' => $data['notify_missing_forms'] ?? false]);
+        $user->branches()->syncWithPivotValues($branchIds, ['notify_missing_forms' => $data['notify_missing_forms'] ?? false]);
 
         return response()->json(['user' => $user->only('id', 'name', 'email', 'role')], 201);
     }
@@ -1242,10 +1345,13 @@ class TestoController extends Controller
             'name' => ['required', 'string', 'max:160'],
             'email' => ['required', 'email', Rule::unique('users', 'email')->ignore($user->id)],
             'password' => ['nullable', 'string', 'min:12'],
-            'role' => ['required', Rule::in(['admin', 'branch_user', 'super_admin'])],
+            'role' => ['required', Rule::in(['admin', 'branch_admin', 'branch_user', 'super_admin'])],
             'active' => ['required', 'boolean'], 'branch_ids' => ['required', 'array'],
             'branch_ids.*' => ['integer', 'exists:branches,id'], 'notify_missing_forms' => ['required', 'boolean'],
         ]);
+        if ($data['role'] === 'branch_admin' && $data['branch_ids'] === []) {
+            throw ValidationException::withMessages(['branch_ids' => 'Şube yöneticisine en az bir şube atayın.']);
+        }
         abort_if($data['role'] === 'super_admin' && $user->role !== 'super_admin', 403);
         abort_if($user->id === $request->user()->id && (! $data['active'] || $data['role'] !== $user->role), 422, 'Kendi hesabınızın rolünü veya aktif durumunu değiştiremezsiniz.');
         if ($user->role === 'super_admin') {
@@ -1377,5 +1483,50 @@ class TestoController extends Controller
     private function canAccessBranch(User $user, Branch $branch): bool
     {
         return $user->isAdmin() || $user->branches()->whereKey($branch->id)->exists();
+    }
+
+    private function authorizeBranchManagement(User $user, Branch $branch): void
+    {
+        abort_unless($this->canAccessBranch($user, $branch), 404);
+    }
+
+    private function effectiveCategory(FormNode $form): string
+    {
+        if ($form->pivot?->category !== null) {
+            return trim($form->pivot->category) === '' ? 'Kategorisiz formlar' : trim($form->pivot->category);
+        }
+
+        return trim((string) ($form->metadata['category'] ?? $form->metadata['tablet_group'] ?? $form->parent?->title ?? 'Genel')) ?: 'Kategorisiz formlar';
+    }
+
+    private function ensureBranchCategory(Branch $branch, string $name): void
+    {
+        $name = trim($name);
+        abort_if($name === '', 422, 'Kategori adı boş bırakılamaz.');
+        $normalizedName = mb_strtolower($name);
+        $record = DB::table('branch_form_categories')->where('branch_id', $branch->id)->where('normalized_name', $normalizedName)->first();
+
+        if ($record !== null) {
+            abort_unless((bool) $record->active, 422, 'Bu kategori pasif. Önce kategoriyi aktifleştirin.');
+
+            return;
+        }
+
+        DB::table('branch_form_categories')->insertOrIgnore([
+            'branch_id' => $branch->id,
+            'name' => $name,
+            'normalized_name' => $normalizedName,
+            'active' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    }
+
+    private function isCategoryActive(Branch $branch, string $name): bool
+    {
+        return (bool) (DB::table('branch_form_categories')
+            ->where('branch_id', $branch->id)
+            ->where('normalized_name', mb_strtolower($name))
+            ->value('active') ?? true);
     }
 }

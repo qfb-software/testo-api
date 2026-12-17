@@ -12,6 +12,7 @@ use Database\Seeders\TestoBranchAssignmentsSeeder;
 use Database\Seeders\TestoCatalogSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class TabletBranchFormTest extends TestCase
@@ -80,6 +81,85 @@ class TabletBranchFormTest extends TestCase
             ->assertOk()
             ->assertJsonPath('forms.0.category', 'BAR')
             ->assertJsonPath('forms.0.category_translation', 'Bar');
+    }
+
+    public function test_branch_admin_is_limited_to_assigned_branches_and_can_manage_local_categories(): void
+    {
+        $superAdmin = User::factory()->create(['role' => 'super_admin']);
+        $branch = Branch::create(['name' => 'Mutfak şubesi', 'timezone' => 'Europe/Istanbul']);
+        $otherBranch = Branch::create(['name' => 'Bar şubesi', 'timezone' => 'Europe/Istanbul']);
+        $this->actingAs($superAdmin, 'sanctum')->postJson('/api/admin/users', [
+            'name' => 'Atamasız yönetici', 'email' => 'unassigned@example.com', 'password' => 'very-secure-password',
+            'role' => 'branch_admin',
+        ])->assertUnprocessable()->assertJsonValidationErrors('branch_ids');
+        $this->postJson('/api/admin/users', [
+            'name' => 'Şube yöneticisi', 'email' => 'manager@example.com', 'password' => 'very-secure-password',
+            'role' => 'branch_admin', 'branch_ids' => [$branch->id],
+        ])->assertCreated();
+        $manager = User::where('email', 'manager@example.com')->firstOrFail();
+        $form = FormNode::create([
+            'type' => 'form',
+            'title' => 'Sıcaklık kontrolü',
+            'fields' => [['id' => 'temperature', 'label' => 'Sıcaklık', 'type' => 'number', 'required' => true]],
+            'metadata' => ['category' => 'MUTFAK', 'frequency' => 'Günlük', 'shifts' => ['1. Vardiya']],
+            'active' => true,
+        ]);
+        $privateOtherForm = FormNode::create([
+            'type' => 'form',
+            'title' => 'Diğer şubeye özel form',
+            'fields' => [],
+            'metadata' => ['branch_scoped' => true],
+            'active' => true,
+        ]);
+        $branch->forms()->attach($form->id, ['category' => 'MUTFAK']);
+        $otherBranch->forms()->attach($form->id, ['category' => 'MUTFAK']);
+        $otherBranch->forms()->attach($privateOtherForm->id);
+
+        $this->actingAs($superAdmin, 'sanctum')
+            ->putJson("/api/admin/branches/{$branch->id}/forms/{$form->id}/category", ['category' => 'MUTFAK'])
+            ->assertOk();
+        $this->putJson("/api/admin/branches/{$otherBranch->id}/forms/{$form->id}/category", ['category' => 'MUTFAK'])->assertOk();
+        $category = DB::table('branch_form_categories')->where('branch_id', $branch->id)->where('name', 'MUTFAK')->first();
+        $otherCategory = DB::table('branch_form_categories')->where('branch_id', $otherBranch->id)->where('name', 'MUTFAK')->first();
+        $this->assertNotNull($category);
+        $this->assertNotNull($otherCategory);
+
+        $this->actingAs($manager, 'sanctum')
+            ->getJson('/api/admin/branches')
+            ->assertOk()
+            ->assertJsonCount(1)
+            ->assertJsonPath('0.id', $branch->id);
+        $this->getJson("/api/admin/branches/{$otherBranch->id}/forms")->assertNotFound();
+        $this->getJson('/api/admin/users')->assertForbidden();
+        $this->putJson("/api/admin/branches/{$branch->id}/categories/{$otherCategory->id}", ['active' => false])->assertNotFound();
+        $this->assertDatabaseHas('branch_form_categories', ['id' => $otherCategory->id, 'active' => true]);
+        $this->getJson('/api/admin/forms')->assertOk()->assertJsonMissing(['id' => $privateOtherForm->id]);
+        $this->postJson("/api/admin/branches/{$branch->id}/forms", [
+            'source_form_id' => $privateOtherForm->id,
+            'form_mode' => 'required',
+            'shifts' => ['1. Vardiya'],
+        ])->assertNotFound();
+        $this->putJson("/api/admin/branches/{$branch->id}/forms", ['form_ids' => [$privateOtherForm->id]])
+            ->assertUnprocessable()
+            ->assertJsonPath('message', 'Başka bir şubeye özel formlar atanamaz.');
+        $this->getJson('/api/reports?date='.now('Europe/Istanbul')->toDateString().'&branch_id='.$otherBranch->id)
+            ->assertOk()
+            ->assertJsonCount(0, 'branches');
+        $this->putJson("/api/admin/branches/{$branch->id}/categories/{$category->id}", ['active' => false])->assertOk();
+        $this->getJson("/api/tablet/branches/{$branch->id}/forms")->assertOk()->assertJsonCount(0, 'forms');
+        $this->deleteJson("/api/admin/branches/{$branch->id}/categories/{$category->id}")
+            ->assertUnprocessable()
+            ->assertJsonPath('message', 'Pasif kategoriyi silmeden önce aktifleştirin.');
+        $this->postJson("/api/tablet/branches/{$branch->id}/forms/{$form->id}/submit", [
+            'shift' => '1. Vardiya', 'answers' => ['temperature' => 4],
+        ])->assertNotFound();
+        $this->assertDatabaseHas('branch_form_categories', ['id' => $otherCategory->id, 'active' => true]);
+
+        $this->putJson("/api/admin/branches/{$branch->id}/categories/{$category->id}", ['active' => true])->assertOk();
+        $this->getJson("/api/tablet/branches/{$branch->id}/forms")->assertOk()->assertJsonCount(1, 'forms');
+        $this->deleteJson("/api/admin/branches/{$branch->id}/categories/{$category->id}")->assertOk();
+        $this->assertDatabaseHas('branch_forms', ['branch_id' => $branch->id, 'form_node_id' => $form->id, 'category' => '']);
+        $this->assertDatabaseHas('branch_form_categories', ['id' => $otherCategory->id, 'active' => true]);
     }
 
     public function test_tablet_forms_keep_every_repeat_submission_as_a_separate_record(): void

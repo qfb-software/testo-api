@@ -16,7 +16,7 @@ use Laravel\Sanctum\HasApiTokens;
 class User extends Authenticatable
 {
     /** @use HasFactory<UserFactory> */
-    use HasFactory, Notifiable, HasApiTokens;
+    use HasApiTokens, HasFactory, Notifiable;
 
     /**
      * Get the attributes that should be cast.
@@ -32,6 +32,18 @@ class User extends Authenticatable
         ];
     }
 
-    public function branches() { return $this->belongsToMany(Branch::class)->withPivot('notify_missing_forms'); }
-    public function isAdmin(): bool { return in_array($this->role, ['admin', 'super_admin'], true); }
+    public function branches()
+    {
+        return $this->belongsToMany(Branch::class)->withPivot('notify_missing_forms');
+    }
+
+    public function isAdmin(): bool
+    {
+        return in_array($this->role, ['admin', 'super_admin'], true);
+    }
+
+    public function isBranchAdmin(): bool
+    {
+        return $this->role === 'branch_admin';
+    }
 }

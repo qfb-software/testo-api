@@ -29,26 +29,11 @@ Route::middleware('auth:sanctum')->group(function (): void {
     Route::post('/tablet/branches/{branch}/forms/{form}/submit', [TestoController::class, 'submit']);
     Route::get('/reports', [TestoController::class, 'reports']);
     Route::get('/reports/pdf', [TestoController::class, 'reportPdf']);
-    Route::middleware('admin')->prefix('admin')->group(function (): void {
+    Route::middleware('branch-manager')->prefix('admin')->group(function (): void {
         Route::get('/branches', [TestoController::class, 'adminBranches']);
-        Route::post('/branches', [TestoController::class, 'createBranch']);
-        Route::put('/branches/{branch}', [TestoController::class, 'updateBranch']);
-        Route::delete('/branches/{branch}', [TestoController::class, 'deleteBranch']);
         Route::get('/forms', [TestoController::class, 'nodes']);
         Route::get('/products', [TestoController::class, 'products']);
-        Route::post('/products', [TestoController::class, 'createProduct']);
-        Route::put('/products/{product}', [TestoController::class, 'updateProduct']);
-        Route::delete('/products/{product}', [TestoController::class, 'deleteProduct']);
         Route::get('/measurement-methods', [TestoController::class, 'measurementMethods']);
-        Route::post('/measurement-methods', [TestoController::class, 'createMeasurementMethod']);
-        Route::put('/measurement-methods/{measurementMethod}', [TestoController::class, 'updateMeasurementMethod']);
-        Route::post('/forms', [TestoController::class, 'createNode']);
-        Route::post('/forms/{node}/copy-folder', [TestoController::class, 'copyFolder']);
-        Route::post('/forms/{node}/draft-version', [TestoController::class, 'createDraftVersion']);
-        Route::put('/forms/reorder', [TestoController::class, 'reorderNodes']);
-        Route::put('/forms/{node}', [TestoController::class, 'updateNode']);
-        Route::put('/forms/{node}/mode', [TestoController::class, 'updateFormMode']);
-        Route::delete('/forms/{node}', [TestoController::class, 'deleteNode']);
         Route::get('/branches/{branch}/forms', [TestoController::class, 'branchAssignments']);
         Route::put('/branches/{branch}/folder-translations', [TestoController::class, 'updateBranchFolderTranslation']);
         Route::post('/branches/{branch}/folders/{folder}/translate', [TestoController::class, 'translateBranchFolder']);
@@ -60,6 +45,25 @@ Route::middleware('auth:sanctum')->group(function (): void {
         Route::put('/branches/{branch}/forms/{form}/category', [TestoController::class, 'updateAssignedCategory']);
         Route::put('/branches/{branch}/forms/{form}', [TestoController::class, 'updateBranchForm']);
         Route::post('/branches/{branch}/forms/{form}/translate', [TestoController::class, 'translateBranchForm']);
+        Route::put('/branches/{branch}/categories/{category}', [TestoController::class, 'updateBranchCategory']);
+        Route::delete('/branches/{branch}/categories/{category}', [TestoController::class, 'deleteBranchCategory']);
+    });
+    Route::middleware('admin')->prefix('admin')->group(function (): void {
+        Route::post('/branches', [TestoController::class, 'createBranch']);
+        Route::put('/branches/{branch}', [TestoController::class, 'updateBranch']);
+        Route::delete('/branches/{branch}', [TestoController::class, 'deleteBranch']);
+        Route::post('/products', [TestoController::class, 'createProduct']);
+        Route::put('/products/{product}', [TestoController::class, 'updateProduct']);
+        Route::delete('/products/{product}', [TestoController::class, 'deleteProduct']);
+        Route::post('/measurement-methods', [TestoController::class, 'createMeasurementMethod']);
+        Route::put('/measurement-methods/{measurementMethod}', [TestoController::class, 'updateMeasurementMethod']);
+        Route::post('/forms', [TestoController::class, 'createNode']);
+        Route::post('/forms/{node}/copy-folder', [TestoController::class, 'copyFolder']);
+        Route::post('/forms/{node}/draft-version', [TestoController::class, 'createDraftVersion']);
+        Route::put('/forms/reorder', [TestoController::class, 'reorderNodes']);
+        Route::put('/forms/{node}', [TestoController::class, 'updateNode']);
+        Route::put('/forms/{node}/mode', [TestoController::class, 'updateFormMode']);
+        Route::delete('/forms/{node}', [TestoController::class, 'deleteNode']);
         Route::post('/documents', [TestoController::class, 'uploadDocument']);
         Route::post('/users', [TestoController::class, 'createUser']);
         Route::get('/users', [TestoController::class, 'users']);
